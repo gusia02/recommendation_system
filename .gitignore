@@ -3,12 +3,16 @@
 *.env
 
 # data
-data/raw/
-data/clean/
-data/processed/
+#data/raw/
+#data/clean/
+#data/processed/
 
 # Large index files
 *.npy
+*.xlsx
+*.npy
+*.json
+
 
 # Python
 __pycache__/
