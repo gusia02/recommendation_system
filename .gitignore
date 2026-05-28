@@ -1,0 +1,16 @@
+# API keys
+.env
+*.env
+
+# data
+data/raw/
+data/clean/
+data/processed/
+
+# Large index files
+*.npy
+
+# Python
+__pycache__/
+*.pyc
+.venv/
