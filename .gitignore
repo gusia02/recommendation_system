@@ -3,9 +3,12 @@
 *.env
 
 # data
-#data/raw/
-#data/clean/
-#data/processed/
+# data/raw/
+# data/clean/
+# data/processed/
+
+# notebooks
+Phase1/notebooks/
 
 # Large index files
 *.npy
