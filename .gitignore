@@ -3,9 +3,13 @@
 *.env
 
 # data
-# data/raw/
-# data/clean/
-# data/processed/
+data/raw/
+data/clean/
+data/processed/
+
+# Generated indices
+data/processed/faiss_struct.index
+data/processed/faiss_text.index
 
 delete/
 # notebooks
@@ -21,9 +25,21 @@ Phase1/notebooks/
 # Generated output
 results/
 frontend/ratings/
+eval_results.csv
+
 
 # Python
-__pycache__/
 **/__pycache__/
 *.pyc
 .venv/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Jupyter
+*.ipynb_checkpoints/
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+Thumbs.db
