@@ -7,6 +7,7 @@
 # data/clean/
 # data/processed/
 
+delete/
 # notebooks
 Phase1/notebooks/
 
@@ -17,7 +18,12 @@ Phase1/notebooks/
 *.json
 
 
+# Generated output
+results/
+frontend/ratings/
+
 # Python
 __pycache__/
+**/__pycache__/
 *.pyc
 .venv/
