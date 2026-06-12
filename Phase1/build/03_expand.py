@@ -34,3 +34,20 @@ print(f"Loaded {len(users_df)} users")
 force = "--force" in sys.argv
 expand_all_users(users_df, client, cache_path=str(CACHE_PATH),
                  model="llama-3.3-70b-versatile", force=force)
+
+# ── Step 2: flavour pairing matrix (runs only if cache absent, or --force) ──
+from Phase1.pairings.pairing_builder import build_all_pairings
+
+CATALOGUE_PATH  = ROOT / "data" / "clean" / "amanda_products_clean.xlsx"
+PAIRINGS_CACHE  = ROOT / "data" / "processed" / "flavour_pairings.json"
+
+if not PAIRINGS_CACHE.exists() or force:
+    print("\nBuilding flavour pairing matrix...")
+    import pandas as _pd
+    catalogue_df = _pd.read_excel(CATALOGUE_PATH)
+    catalogue_df.insert(0, "product_id", [f"P{i+1:04d}" for i in range(len(catalogue_df))])
+    build_all_pairings(catalogue_df, client, cache_path=str(PAIRINGS_CACHE),
+                       model="llama-3.3-70b-versatile", force=force)
+else:
+    print(f"\nFlavour pairings already cached at {PAIRINGS_CACHE} — skipping.")
+    print("  Use --force to regenerate.")

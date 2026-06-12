@@ -10,9 +10,14 @@ Usage:
 
 from __future__ import annotations
 import html
+import logging
 import re
 import unicodedata
+from pathlib import Path
+
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 ################# FIELD MAP ##################################3
@@ -44,6 +49,13 @@ FIELD_MAP: dict[str, str] = {
     "Metafield: ciqual.alim_ssgrp_nom_fr [single_line_text_field]":                                  "ciqual_subgroup",
     "Metafield: custom.ciqual_code [single_line_text_field]":                                        "ciqual_code",
     "Metafield: custom.ciqual_match_confidence [number_decimal]":                                    "ciqual_confidence",
+    # CIQUAL micronutrient metafields
+    "Metafield: ciqual.vitamine_c_mg_100_g [single_line_text_field]":                               "vitamin_c_mg_per_100g",
+    "Metafield: ciqual.potassium_mg_100_g [single_line_text_field]":                                "potassium_mg_per_100g",
+    "Metafield: ciqual.vitamine_b9_ou_folates_totaux_g_100_g [single_line_text_field]":             "folate_ug_per_100g",
+    "Metafield: ciqual.beta_carotene_g_100_g [single_line_text_field]":                             "beta_carotene_ug_per_100g",
+    "Metafield: ciqual.magnesium_mg_100_g [single_line_text_field]":                                "magnesium_mg_per_100g",
+    "Metafield: ciqual.fer_mg_100_g [single_line_text_field]":                                      "iron_mg_per_100g",
 }
 
 # ── field buckets ─────────────────────────────────────────────────────────────
@@ -133,6 +145,35 @@ _NUTRITION_CLAMPS: dict[str, tuple[float, float]] = {
     "salt_per_100g":          (0.0, 100.0),
 }
 
+# ── CIQUAL micronutrient columns ──────────────────────────────────────────────
+# Maps cleaned column name → unit conversion factor applied after parsing.
+# Folate and beta-carotene are stored in g/100g in CIQUAL → multiply by 1e6 to get µg/100g.
+_MICRO_COLUMNS: dict[str, float] = {
+    "vitamin_c_mg_per_100g":     1.0,
+    "potassium_mg_per_100g":     1.0,
+    "folate_ug_per_100g":        1.0,   # CIQUAL stores µg/100g despite _g_100_g suffix
+    "beta_carotene_ug_per_100g": 1.0,   # CIQUAL stores µg/100g despite _g_100_g suffix
+    "magnesium_mg_per_100g":     1.0,
+    "iron_mg_per_100g":          1.0,
+}
+
+_LT_RE = re.compile(r"^<\s*")   # strip leading "< " from CIQUAL trace values
+
+
+def _parse_ciqual_float(val: object) -> float:
+    """Parse a CIQUAL cell: '-' or empty → NaN; '< N' → N; comma decimals handled."""
+    if val is None:
+        return float("nan")
+    s = str(val).strip()
+    if s in ("-", "", "nan"):
+        return float("nan")
+    s = _LT_RE.sub("", s)
+    s = s.replace(",", ".")   # French decimal separator
+    try:
+        return float(s)
+    except (ValueError, TypeError):
+        return float("nan")
+
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -196,12 +237,11 @@ def _clamp_nutrition(val: object, lo: float, hi: float) -> float | None:
 # ── main ──────────────────────────────────────────────────────────────────────
 
 def clean_products(df: pd.DataFrame) -> pd.DataFrame:
+    """Clean and normalise a raw products DataFrame using FIELD_MAP column mappings."""
     available = {k: v for k, v in FIELD_MAP.items() if k in df.columns}
     missing = set(FIELD_MAP.keys()) - set(available.keys())
     if missing:
-        print(f"[catalogue_cleaner] {len(missing)} columns not found (skipped):")
-        for c in sorted(missing):
-            print(f"  - {c}")
+        logger.warning("%d source columns not found (skipped): %s", len(missing), sorted(missing))
 
     clean = df[list(available.keys())].copy().rename(columns=available)
 
@@ -253,6 +293,27 @@ def clean_products(df: pd.DataFrame) -> pd.DataFrame:
         if col in clean.columns:
             clean[col] = clean[col].apply(lambda v, lo=lo, hi=hi: _clamp_nutrition(v, lo, hi))
 
+    # ── CIQUAL micronutrient columns ───────────────────────────────────────────
+    _micro_missing: dict[str, int] = {}
+    _micro_parsed:  dict[str, pd.Series] = {}
+    for col, factor in _MICRO_COLUMNS.items():
+        if col not in clean.columns:
+            logger.warning("Micronutrient column '%s' absent from source — skipping.", col)
+            continue
+        parsed = clean[col].apply(_parse_ciqual_float)
+        if factor != 1.0:
+            parsed = parsed * factor
+        _micro_missing[col] = int(parsed.isna().sum())
+        _micro_parsed[col]  = parsed
+
+    if _micro_missing:
+        for col, n in _micro_missing.items():
+            logger.info("Micronutrient %s: %d/%d missing (will be median-imputed).", col, n, len(clean))
+
+    for col, parsed in _micro_parsed.items():
+        median = parsed.median()
+        clean[col] = parsed.fillna(median if not pd.isna(median) else 0.0)
+
     if "tags" in clean.columns:
         clean["tags"] = clean["tags"].apply(
             lambda v: "" if str(v) in ("nan", "") else re.sub(r"[;|/]", ",", str(v)).strip()
@@ -267,9 +328,12 @@ def clean_products(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_products_from_file(path: str) -> pd.DataFrame:
+    """Load a raw products Excel file and return the cleaned DataFrame."""
     return clean_products(pd.read_excel(path))
 
 
 if __name__ == "__main__":
-    clean = clean_products_from_file("../raw/amanda_products.xlsx")
-    clean.to_excel("../clean/amanda_products_clean.xlsx", index=False)
+    logging.basicConfig(level=logging.INFO)
+    _ROOT = Path(__file__).parent.parent.parent
+    clean = clean_products(pd.read_excel(_ROOT / "data" / "raw" / "amanda_products.xlsx"))
+    clean.to_excel(_ROOT / "data" / "clean" / "amanda_products_clean.xlsx", index=False)

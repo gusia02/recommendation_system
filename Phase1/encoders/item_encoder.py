@@ -1,9 +1,11 @@
 """
 Two vectors per product:
 
-  struct_vec  (11-dim, scaled [0,1])
-    7 nutritional axes: energy, proteins, carbs, sugars, fat, fiber, salt
-    4 quality axes:     co2_kg_per_kg (inverted), env_score_mpt, is_bio, is_local
+  struct_vec  (17-dim, scaled [0,1])
+    7 nutritional axes:    energy, proteins, carbs, sugars, fat, fiber, salt
+    4 quality axes:        co2_kg_per_kg (inverted), env_score_mpt, is_bio, is_local
+    6 micronutrient axes:  vitamin_c (mg), potassium (mg), folate (µg),
+                           beta_carotene (µg), magnesium (mg), iron (mg)
 
   text_vec  (384-dim, dense)
     Built from: title, type, tags, short_description, nutritional_benefits,
@@ -12,10 +14,13 @@ Two vectors per product:
 """
 
 import json
+import logging
 import time
 import numpy as np
 import pandas as pd
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 # ORDER must match user_encoder.py
@@ -36,7 +41,16 @@ QUALITY_AXES = [
     "is_local",       # 1.0 if is_local=True, else 0.0
 ]
 
-STRUCT_AXES = NUTRITION_AXES + QUALITY_AXES  # 11-dim total
+MICRONUTRIENT_AXES = [
+    "vitamin_c_mg_per_100g",      # mg/100g
+    "potassium_mg_per_100g",      # mg/100g
+    "folate_ug_per_100g",         # µg/100g  (raw CIQUAL g/100g × 1e6)
+    "beta_carotene_ug_per_100g",  # µg/100g  (raw CIQUAL g/100g × 1e6)
+    "magnesium_mg_per_100g",      # mg/100g
+    "iron_mg_per_100g",           # mg/100g
+]
+
+STRUCT_AXES = NUTRITION_AXES + QUALITY_AXES + MICRONUTRIENT_AXES  # 17-dim total
 
 
 def _safe_float(val, default: float = np.nan) -> float:
@@ -48,7 +62,7 @@ def _safe_float(val, default: float = np.nan) -> float:
 
 def product_struct_vec(row: pd.Series) -> np.ndarray:
     """
-    Extract the 11-dim structured vector from a product row.
+    Extract the 17-dim structured vector from a product row.
     Returns raw float32 — NaNs imputed with dataset medians in build_index.py.
     CO2 is stored raw here and inverted during scaling in build_index.py.
     """
@@ -57,6 +71,8 @@ def product_struct_vec(row: pd.Series) -> np.ndarray:
     vec.append(_safe_float(row.get("env_score_mpt")))
     vec.append(1.0 if str(row.get("bio", "")).lower() in ("true", "1", "yes") else 0.0)
     vec.append(_safe_float(row.get("is_local", 0.0), default=0.0))
+    for axis in MICRONUTRIENT_AXES:
+        vec.append(_safe_float(row.get(axis)))
     return np.array(vec, dtype=np.float32)
 
 
@@ -141,11 +157,12 @@ def enrich_product_text(
             if attempt < max_retries - 1:
                 time.sleep(2 ** attempt)
             else:
-                print(f"    LLM failed — using raw text. Error: {e}")
+                logger.warning("LLM failed — using raw text: %s", e)
                 return raw_text
 
 
 def load_enriched_products(path: str) -> dict[str, str]:
+    """Load the JSON file of LLM-enriched product texts keyed by product title."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Run scripts/enrich_products.py first. Not found: {path}")
@@ -154,6 +171,7 @@ def load_enriched_products(path: str) -> dict[str, str]:
 
 
 def load_products(path: str) -> pd.DataFrame:
+    """Load and return the cleaned products Excel file, dropping rows without a title."""
     df = pd.read_excel(path).dropna(subset=["title"]).reset_index(drop=True)
-    print(f"  Loaded {len(df)} products from {path}")
+    logger.info("Loaded %d products from %s.", len(df), path)
     return df

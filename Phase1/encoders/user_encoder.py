@@ -1,19 +1,24 @@
 """
 Two vectors per user on the same axes as item_encoder.py:
 
-  struct_vec  (11-dim, [0,1])
-    7 nutritional preference axes  — derived from goal, medical, activity
-    4 quality preference axes      — from organic_preference, local_preference,
-                                     environmental_importance, animal_welfare_importance
+  struct_vec  (17-dim, [0,1])
+    7 nutritional preference axes   — derived from goal, medical, activity
+    4 quality preference axes       — from organic_preference, local_preference,
+                                      environmental_importance, animal_welfare_importance
+    6 micronutrient preference axes — derived from goal, diet, medical conditions
 
   text_vec  (384-dim, dense)
     Built from: goals, liked/disliked foods, cuisines, taste, diet, medical,
                 activity, events — passed directly to DenseEncoder, no LLM needed
 """
 
+import logging
+
 import numpy as np
 import pandas as pd
-from Phase1.encoders.item_encoder import NUTRITION_AXES, QUALITY_AXES, STRUCT_AXES
+from Phase1.encoders.item_encoder import NUTRITION_AXES, QUALITY_AXES, MICRONUTRIENT_AXES, STRUCT_AXES
+
+logger = logging.getLogger(__name__)
 
 
 _IMPORTANCE = {
@@ -32,7 +37,7 @@ def _imp(val: object, default: float = 0.5) -> float:
 
 def user_struct_vec(row: pd.Series) -> np.ndarray:
     """
-    11-dim preference vector on the same axes as product_struct_vec().
+    17-dim preference vector on the same axes as product_struct_vec().
     All values in [0,1]. 0.5 = no strong preference.
 
     These are SOFT signals — they nudge ranking within candidates, never block
@@ -127,6 +132,37 @@ def user_struct_vec(row: pd.Series) -> np.ndarray:
     else:
         vec["is_local"] = 0.5
 
+    # Micronutrient preference axes (default 0.5 from initialisation)
+
+    # Vitamin C — immunity / frequent illness
+    if any(x in goal+sec for x in ["immunite", "immunit", "défenses"]) or \
+       any(x in medical+prec for x in ["maladie", "infection", "fatigue"]):
+        vec["vitamin_c_mg_per_100g"] = 0.8
+
+    # Potassium — cardiovascular / hypertension
+    if any(x in medical+prec for x in ["cardiovasculaire", "hypertension", "tension"]):
+        vec["potassium_mg_per_100g"] = 0.85
+
+    # Folate — pregnancy / general health
+    if any(x in medical+goal+prec+sec for x in ["grossesse", "maternit", "enceinte"]) or \
+       any(x in goal+sec for x in ["santé générale", "sante generale", "equilibre"]):
+        vec["folate_ug_per_100g"] = 0.9
+
+    # Beta-carotene — antioxidant / eye health
+    if any(x in goal+sec for x in ["antioxydant", "vision", "yeux", "peau"]):
+        vec["beta_carotene_ug_per_100g"] = 0.8
+
+    # Magnesium — sport/muscle goal or stress
+    if any(x in goal+sport_g for x in ["muscle", "performance", "endurance", "sport"]) or \
+       any(x in medical+prec for x in ["stress", "fatigue", "crampe"]):
+        vec["magnesium_mg_per_100g"] = 0.85
+
+    # Iron — vegan/vegetarian diet (higher plant-iron need) or anaemia
+    if any(x in diet for x in ["vegan", "végane", "végétalien", "vegetarien", "végétarien"]):
+        vec["iron_mg_per_100g"] = 0.9
+    elif any(x in medical+prec for x in ["anemie", "anémie", "anemia"]):
+        vec["iron_mg_per_100g"] = 0.85
+
     return np.array([vec[k] for k in STRUCT_AXES], dtype=np.float32)
 
 
@@ -173,6 +209,7 @@ def user_text_repr(row: pd.Series) -> str:
 
 
 def load_users(path: str) -> pd.DataFrame:
+    """Load and return the cleaned users Excel file, dropping rows without a user_id."""
     df = pd.read_excel(path).dropna(subset=["user_id"]).reset_index(drop=True)
-    print(f"  Loaded {len(df)} users from {path}")
+    logger.info("Loaded %d users from %s.", len(df), path)
     return df
