@@ -49,7 +49,14 @@ recommendation_system/
 
 ```bash
 pip install -r requirements.txt
-$env:OPENAI_API_KEY=your_key_here
+```
+Create a `.env` file at the repo root:
+
+```
+OPENAI_API_KEY=sk-your-actual-key-here
+OPENAI_MODEL=gpt-4o-mini
+PORT=5000
+DEBUG=false
 ```
 ---
 
