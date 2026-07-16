@@ -69,9 +69,6 @@ recomputed at inference time.
 # Step 1 — Clean raw data
 python Phase1/build/01_clean.py
 
-# Step 2 — Precompute goal weights cache
-python baselines/goal_weights_cache.py
-
 # Step 3 — Enrich products with LLM summaries
 # Requires OPENAI_API_KEY
 python Phase1/build/02_enrich.py
