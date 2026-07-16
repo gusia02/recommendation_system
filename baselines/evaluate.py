@@ -34,6 +34,8 @@ import sys
 import time
 from abc import ABC, abstractmethod
 from typing import Any
+from dotenv import load_dotenv
+load_dotenv()
 
 import numpy as np
 import pandas as pd
