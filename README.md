@@ -49,14 +49,8 @@ recommendation_system/
 
 ```bash
 pip install -r requirements.txt
+$env:OPENAI_API_KEY=your_key_here
 ```
-
-Create a `.env` file at the repo root:
-
-```
-OPENAI_API_KEY=your_key_here
-```
-
 ---
 
 ## Build (run once, in order)
