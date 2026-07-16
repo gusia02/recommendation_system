@@ -69,22 +69,22 @@ recomputed at inference time.
 # Step 1 — Clean raw data
 python Phase1/build/01_clean.py
 
-# Step 3 — Enrich products with LLM summaries
+# Step 2 — Enrich products with LLM summaries
 # Requires OPENAI_API_KEY
 python Phase1/build/02_enrich.py
 
-# Step 4 — Expand user constraints with LLM
+# Step 3 — Expand user constraints with LLM
 # Requires OPENAI_API_KEY  
 python Phase1/build/03_expand.py
 
-# Step 5 — Build flavour pairing matrix
+# Step 4 — Build flavour pairing matrix
 # Requires OPENAI_API_KEY
 python Phase1/build/04_pairings.py
 
-# Step 6 — Build FAISS indices
+# Step 5 — Build FAISS indices
 python Phase2/build/01_build_index.py
 
-# Step 7 — Precompute caches and start server
+# Step 6 — Precompute caches and start server
 python frontend/app.py --recompute
 ```
 
