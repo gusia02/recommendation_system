@@ -19,11 +19,10 @@ How it works:
      extras at filter time with no changes to the base class.
 
 Offline run (once, or when users change):
-    cd Phase1
-    python constraint_expander.py
+    python Phase1/build/03_expand.py
 
 In pipeline:
-    from Phase1.constraint_expander import load_expanded_constraints, ExpandedConstraintFilter
+    from Phase1.constraints.expander import load_expanded_constraints, ExpandedConstraintFilter
     expanded = load_expanded_constraints("data/processed/expanded_constraints.json")
     cf = ExpandedConstraintFilter(products_df, users_df, expanded)
     safe, blocked, disliked = cf.filter("user_001")
@@ -43,8 +42,6 @@ from Phase1.constraints.filter import (
     ConstraintFilter,
     _parse_set,
     _blocked_categories,
-    _item_search_text,
-    _token_match,
 )
 
 
@@ -95,6 +92,9 @@ supported by the profile text.
 User profile:
 {profile}
 """
+
+MAX_EXPANSION_TOKENS = 400  # LLM response length cap for expand_user_constraints()
+REASONING_PREVIEW_LEN = 60  # chars of reasoning shown in progress output
 
 _EMPTY_EXPANSION = {
     "extra_blocked_categories": [],
@@ -155,7 +155,7 @@ def expand_user_constraints(
         try:
             response = client.chat.completions.create(
                 model=model,
-                max_tokens=400,
+                max_tokens=MAX_EXPANSION_TOKENS,
                 messages=[{"role": "user", "content": prompt}],
             )
             raw = response.choices[0].message.content.strip()
@@ -241,7 +241,7 @@ def expand_all_users(
             + len(expansion["extra_allergen_tokens"])
             + len(expansion["extra_strict_tokens"])
         )
-        print(f"+{added} constraints — {expansion['reasoning'][:60]}")
+        print(f"+{added} constraints — {expansion['reasoning'][:REASONING_PREVIEW_LEN]}")
 
     with open(cache_file, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
@@ -261,7 +261,7 @@ def load_expanded_constraints(
     if not p.exists():
         raise FileNotFoundError(
             f"No cached expansions at {cache_path}.\n"
-            "Run: python Phase1/constraint_expander.py"
+            "Run: python Phase1/build/03_expand.py"
         )
     with open(p, encoding="utf-8") as f:
         return json.load(f)
@@ -322,17 +322,3 @@ class ExpandedConstraintFilter(ConstraintFilter):
 
         return safe, blocked, disliked
 
-    def expansion_summary(self, user_id: str) -> None:
-        """Print what the LLM added on top of static rules for one user."""
-        extra = self._expanded.get(user_id)
-        if not extra:
-            print(f"  {user_id}: no expanded constraints (not in cache)")
-            return
-        print(f"\n  {user_id} — LLM expansion")
-        print(f"    reasoning       : {extra.get('reasoning', '')}")
-        print(f"    extra categories: {extra.get('extra_blocked_categories', [])}")
-        print(f"    extra allergens : {extra.get('extra_allergen_tokens', [])}")
-        print(f"    extra strict    : {extra.get('extra_strict_tokens', [])}")
-
-
-# Run via Phase1/build/03_expand.py

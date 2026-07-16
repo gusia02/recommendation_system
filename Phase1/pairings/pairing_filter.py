@@ -37,7 +37,8 @@ def get_complements(
 
     Scoring: each product gets +1 for every basket item that suggests it.
     Items suggested by multiple basket items rank higher.
-    For ties, order follows basket_ids order (first basket item wins).
+    For ties within a score tier, results are interleaved round-robin across basket
+    items so every basket item is fairly represented in the top-k.
     When a product is suggested by multiple basket items, the reason from the
     first basket item (in basket_ids order) that suggested it is used.
 
@@ -65,12 +66,15 @@ def get_complements(
     if "product_id" in catalogue_df.columns:
         valid_in_catalogue = set(catalogue_df["product_id"].astype(str))
 
-    # product_id -> {score, first-match fields}
+    bid_to_idx = {bid: i for i, bid in enumerate(basket_ids)}
+
+    # product_id -> {score, first-match fields, _bid_rank}
     candidates: dict[str, dict] = {}
 
     for bid in basket_ids:
         entry = pairings.get(bid, {})
         basket_name = entry.get("product_name", bid)
+        new_count = 0  # position among new candidates introduced by this basket item
         for p in entry.get("pairings", []):
             pid = str(p.get("product_id", ""))
             if not pid or pid in exclude:
@@ -85,13 +89,26 @@ def get_complements(
                     "matched_basket_id":   bid,
                     "matched_basket_name": basket_name,
                     "score":               0,
+                    "_bid_rank":           new_count,
                 }
+                new_count += 1
             candidates[pid]["score"] += 1
 
     if not candidates:
         return []
 
-    ranked = sorted(candidates.values(), key=lambda x: x["score"], reverse=True)
+    # Sort primary: descending score (multi-basket suggestions rank first).
+    # Sort secondary: round-robin within equal-score tiers so all basket items
+    # are represented — (_bid_rank, bid_to_idx) interleaves as:
+    #   basket[0][0], basket[1][0], basket[2][0], basket[0][1], basket[1][1], …
+    ranked = sorted(
+        candidates.values(),
+        key=lambda c: (
+            -c["score"],
+            c["_bid_rank"],
+            bid_to_idx.get(c["matched_basket_id"], len(basket_ids)),
+        ),
+    )
 
     # Enrich product_name from catalogue (more reliable than cached name)
     if "product_id" in catalogue_df.columns and "title" in catalogue_df.columns:
@@ -104,4 +121,7 @@ def get_complements(
             if title:
                 c["product_name"] = title
 
-    return [{key: val for key, val in c.items() if key != "score"} for c in ranked[:k]]
+    return [
+        {key: val for key, val in c.items() if key not in ("score", "_bid_rank")}
+        for c in ranked[:k]
+    ]

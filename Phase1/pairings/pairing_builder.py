@@ -10,8 +10,8 @@ How it works:
   4. Incremental: skips products already in cache unless force=True
 
 Offline run (once, or when catalogue changes):
-    python Phase1/build/03_expand.py          # runs as part of the full pipeline
-    python Phase1/build/03_expand.py --pairings-only  # pairings only
+    python Phase1/build/03_expand.py   # runs as part of the full pipeline
+    python Phase1/build/04_pairings.py # pairings only
 
 In pipeline:
     from Phase1.pairings.pairing_filter import load_pairings, get_complements
@@ -29,6 +29,9 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+
+TOP_N_PAIRINGS = 5          # max flavour pairings kept per product
+MAX_PAIRING_TOKENS = 600    # LLM response length cap for build_product_pairings()
 
 
 _PAIRING_PROMPT = """\
@@ -106,7 +109,7 @@ def build_product_pairings(
         try:
             response = client.chat.completions.create(
                 model=model,
-                max_tokens=600,
+                max_tokens=MAX_PAIRING_TOKENS,
                 messages=[{"role": "user", "content": prompt}],
             )
             raw = response.choices[0].message.content.strip()
@@ -123,7 +126,7 @@ def build_product_pairings(
                 and p.get("product_id") != product_id
                 and str(p.get("reason", "")).strip()
             ]
-            return pairings[:5]
+            return pairings[:TOP_N_PAIRINGS]
 
         except (json.JSONDecodeError, KeyError) as e:
             print(f"    Parse error on attempt {attempt + 1}: {e}")

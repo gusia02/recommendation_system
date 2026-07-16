@@ -12,13 +12,9 @@ Two vectors per user on the same axes as item_encoder.py:
                 activity, events — passed directly to DenseEncoder, no LLM needed
 """
 
-import logging
-
 import numpy as np
 import pandas as pd
-from Phase1.encoders.item_encoder import NUTRITION_AXES, QUALITY_AXES, MICRONUTRIENT_AXES, STRUCT_AXES
-
-logger = logging.getLogger(__name__)
+from Phase1.encoders.item_encoder import STRUCT_AXES
 
 
 _IMPORTANCE = {
@@ -206,10 +202,3 @@ def user_text_repr(row: pd.Series) -> str:
         if str(row.get(field, "")).strip().lower() not in skip
     ]
     return ". ".join(parts)
-
-
-def load_users(path: str) -> pd.DataFrame:
-    """Load and return the cleaned users Excel file, dropping rows without a user_id."""
-    df = pd.read_excel(path).dropna(subset=["user_id"]).reset_index(drop=True)
-    logger.info("Loaded %d users from %s.", len(df), path)
-    return df

@@ -1,7 +1,7 @@
 """
 build/02_enrich.py — Step 2
 Call LLM once per product to produce embedding-friendly text,
-then cache to data/processed/enriched_products.json.
+then cache to data/processed/enriched_products_534.json.
 
 Why enrich?
   product_text_repr() concatenates raw fields (title, type, allergens, etc.).
@@ -14,7 +14,7 @@ Cache key: product title (must match what build_index.py looks up).
 Incremental: products already in the cache are skipped unless --force.
 
 Run from project root:
-    $env:GROQ_API_KEY = "gsk_..."
+    $env:OPENAI_API_KEY = "sk-..."
     python Phase1/build/02_enrich.py
 """
 
@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 import pandas as pd
@@ -34,7 +33,11 @@ sys.path.insert(0, str(ROOT))
 from Phase1.encoders.item_encoder import load_products, product_text_repr, enrich_product_text
 
 PRODUCTS_PATH = ROOT / "data" / "clean" / "amanda_products_clean.xlsx"
-CACHE_PATH    = ROOT / "data" / "processed" / "enriched_products.json"
+CACHE_PATH    = ROOT / "data" / "processed" / "enriched_products_534.json"
+
+CHECKPOINT_INTERVAL = 10   # save cache to disk every N enriched products
+TITLE_PREVIEW_LEN   = 50   # chars of product title shown in progress line
+TEXT_PREVIEW_LEN    = 300  # chars of raw/enriched text shown in the sample printout
 
 
 def enrich_all_products(
@@ -73,12 +76,12 @@ def enrich_all_products(
     for i, row in enumerate(to_process):
         title    = str(row.get("title", f"product_{i}"))
         raw_text = product_text_repr(row)
-        print(f"  [{i+1}/{len(to_process)}] {title[:50]}", end=" ... ", flush=True)
+        print(f"  [{i+1}/{len(to_process)}] {title[:TITLE_PREVIEW_LEN]}", end=" ... ", flush=True)
         results[title] = enrich_product_text(raw_text, client, model=model)
         print("done")
 
-        # Save every 10 products so a crash doesn't lose work
-        if (i + 1) % 10 == 0:
+        # Save every CHECKPOINT_INTERVAL products so a crash doesn't lose work
+        if (i + 1) % CHECKPOINT_INTERVAL == 0:
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump(results, f, ensure_ascii=False, indent=2)
             print(f"    (checkpoint saved — {len(results)} total)")
@@ -101,8 +104,8 @@ def print_sample(enriched: dict[str, str], products_df: pd.DataFrame, n: int = 3
         enr   = enriched.get(title, "(not in cache)")
         print(f"\n{'─' * 70}")
         print(f"  Product : {title}")
-        print(f"\n  RAW     : {raw[:300]}{'...' if len(raw) > 300 else ''}")
-        print(f"\n  ENRICHED: {enr[:300]}{'...' if len(enr) > 300 else ''}")
+        print(f"\n  RAW     : {raw[:TEXT_PREVIEW_LEN]}{'...' if len(raw) > TEXT_PREVIEW_LEN else ''}")
+        print(f"\n  ENRICHED: {enr[:TEXT_PREVIEW_LEN]}{'...' if len(enr) > TEXT_PREVIEW_LEN else ''}")
     print()
 
 
@@ -111,11 +114,11 @@ if __name__ == "__main__":
 
     force = "--force" in sys.argv
 
-    api_key = os.environ.get("GROQ_API_KEY")
+    api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
-        raise EnvironmentError("Set GROQ_API_KEY before running.")
+        raise EnvironmentError("Set OPENAI_API_KEY before running.")
 
-    client = OpenAI(api_key=api_key, base_url="https://api.groq.com/openai/v1")
+    client = OpenAI(api_key=api_key)
 
     print("Loading products...")
     products_df = load_products(PRODUCTS_PATH)
@@ -123,7 +126,7 @@ if __name__ == "__main__":
     enriched = enrich_all_products(
         products_df, client,
         cache_path=CACHE_PATH,
-        model="llama-3.3-70b-versatile",
+        model="gpt-4o-mini",
         force=force,
     )
     print_sample(enriched, products_df, n=3)

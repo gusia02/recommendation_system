@@ -4,8 +4,8 @@ catalogue_cleaner.py
 Cleans the raw product catalogue for the recommendation system.
 
 Usage:
-    from Phase1.cleaners.catalogue_cleaner import clean_products_from_file
-    df = clean_products_from_file("amanda_products.xlsx")
+    from Phase1.cleaners.catalogue_cleaner import clean_products
+    df = clean_products(pd.read_excel("amanda_products.xlsx"))
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
-################# FIELD MAP ##################################3
+# ── field map ─────────────────────────────────────────────────────────────────
 
 FIELD_MAP: dict[str, str] = {
     "Handle":                                                                                        "handle",
@@ -52,13 +52,11 @@ FIELD_MAP: dict[str, str] = {
     # CIQUAL micronutrient metafields
     "Metafield: ciqual.vitamine_c_mg_100_g [single_line_text_field]":                               "vitamin_c_mg_per_100g",
     "Metafield: ciqual.potassium_mg_100_g [single_line_text_field]":                                "potassium_mg_per_100g",
-    "Metafield: ciqual.vitamine_b9_ou_folates_totaux_g_100_g [single_line_text_field]":             "folate_ug_per_100g",
+    "Metafield: ciqual.vitamine_b9_ou_folates_totaux_equivalents_folates_alimentair [single_line_text_field]": "folate_ug_per_100g",
     "Metafield: ciqual.beta_carotene_g_100_g [single_line_text_field]":                             "beta_carotene_ug_per_100g",
     "Metafield: ciqual.magnesium_mg_100_g [single_line_text_field]":                                "magnesium_mg_per_100g",
     "Metafield: ciqual.fer_mg_100_g [single_line_text_field]":                                      "iron_mg_per_100g",
 }
-
-# ── field buckets ─────────────────────────────────────────────────────────────
 
 HTML_FIELDS = {"short_description", "consumption_text", "nutritional_benefits"}
 TEXT_FIELDS = {"title", "type", "tags", "ciqual_name", "origin_country",
@@ -245,15 +243,12 @@ def clean_products(df: pd.DataFrame) -> pd.DataFrame:
 
     clean = df[list(available.keys())].copy().rename(columns=available)
 
-    # drop rows with no handle, deduplicate
     clean = clean[clean["handle"].notna() & (clean["handle"].astype(str).str.strip() != "")]
     clean = clean.drop_duplicates(subset="handle", keep="first")
 
-    # active only
     if "status" in clean.columns:
         clean = clean[clean["status"].str.lower() == "active"].drop(columns=["status"])
 
-    # clean text & html fields
     for col in HTML_FIELDS:
         if col in clean.columns:
             clean[col] = clean[col].apply(_clean_html)
@@ -261,20 +256,17 @@ def clean_products(df: pd.DataFrame) -> pd.DataFrame:
         if col in clean.columns:
             clean[col] = clean[col].apply(_clean_text)
 
-    # split labels → bio + no_pesticides
     if "labels" in clean.columns:
         clean[["bio", "no_pesticides"]] = pd.DataFrame(
             clean["labels"].apply(_parse_labels).tolist(), index=clean.index
         )
         clean = clean.drop(columns=["labels"])
 
-    # seasonality codes → labels
     if "seasonality" in clean.columns:
         clean["seasonality"] = clean["seasonality"].apply(
             lambda x: SEASONALITY_MAP.get(str(x).strip(), "unknown")
         )
 
-    # meal_role + meal_occasions
     subgroups = clean["ciqual_subgroup"].fillna("") if "ciqual_subgroup" in clean.columns else ""
     types     = clean["type"].fillna("")            if "type"            in clean.columns else ""
     clean["meal_role"]      = [_assign_meal_role(sg, t) for sg, t in zip(subgroups, types)]
@@ -325,11 +317,6 @@ def clean_products(df: pd.DataFrame) -> pd.DataFrame:
 
     clean = clean.reset_index(drop=True)
     return clean
-
-
-def clean_products_from_file(path: str) -> pd.DataFrame:
-    """Load a raw products Excel file and return the cleaned DataFrame."""
-    return clean_products(pd.read_excel(path))
 
 
 if __name__ == "__main__":

@@ -1,16 +1,16 @@
 """
 Content-based filtering baseline for Amanda (fruits & vegetables shop).
 
-Two modes, detected automatically:
-  cold_start   — no purchase history; ranks by user profile text + nutritional balance
-  with_history — purchase history present; averages history feature vectors and finds
-                 the most similar catalogue products the user has not yet bought
+recommend() — delegates to recommend_personalised(); single primary path
+              basket awareness triggers automatically when basket is non-empty
 """
 from __future__ import annotations
 
 import logging
+import pickle
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,19 +23,33 @@ from sklearn.preprocessing import MinMaxScaler
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from Phase1.pairings.pairing_filter import load_pairings, get_complements
 from Phase1.constraints.filter import ConstraintFilter
+from Phase1.constraints.expander import (
+    load_expanded_constraints, ExpandedConstraintFilter,
+)
 from baselines import goal_weights_cache as _gwc
-from baselines.utils import _safe_print, _col_norm
+from baselines.utils import _safe_print, _col_norm, get_family, get_basket_aware_weights
+from baselines.nutritional_targets import (
+    compute_basket_coverage, NUTRIENT_SHORT, NUTRIENT_DISPLAY,
+    is_nutrition_excluded, BETA_CAROTENE_CAP,
+    get_gap_filling_products,
+)
+
+# Reverse map: short nutrient key → full catalogue column name
+_SHORT_TO_COL: dict[str, str] = {v: k for k, v in NUTRIENT_SHORT.items()}
 
 logger = logging.getLogger(__name__)
 
-# Similarity weights
-# cold_start  : TEXT(1.0)
-# with_history: TEXT(0.35) + HISTORY_NUM(0.65)
-_TEXT_WEIGHT_COLD   = 1.00
-_TEXT_WEIGHT        = 0.35
-_HISTORY_NUM_WEIGHT = 0.65
-_GOAL_WEIGHT        = 0.00
-_GOAL_WEIGHT_COLD   = 0.00
+HISTORY_BLEND_WEIGHT = 0.50  # user-profile / purchase-history text query blend ratio
+
+NUTRIENT_OVERLAP_PENALTY_CB     = 0.3   # score multiplier when primary_nutrient already covered
+FAMILY_OVERLAP_PENALTY_CB       = 0.4   # score multiplier when product family already covered
+BASKET_SIMILARITY_PENALTY       = 0.3   # taste-score down-weight for items too similar to basket
+PAIRING_BOOST                   = 1.3   # score multiplier for basket-paired products
+GOAL_WEIGHT_MEANINGFUL_THRESHOLD = 0.6   # goal weight above which an axis is "meaningful positive"
+GAP_URGENCY_WEIGHT  = 0.6  # weight given to gap-normalised urgency when blending effective nutrition weights
+STATIC_GOAL_WEIGHT  = 0.4  # complementary weight for the user's static (profile-only) goal weight
+GOAL_WEIGHT_AVOIDANCE_THRESHOLD  = -0.4  # goal weight below which an axis is "meaningful avoidance"
+NUTRIENT_VALUE_FALLBACK_THRESHOLD = 0.6  # normalised product value ("60th percentile") for fallback reasons
 
 # Users column buckets — matched after normalisation (lowercase, spaces->underscores)
 _HISTORY_COLS = {
@@ -47,7 +61,6 @@ _NUTRITION_COLS = {
     "calorie_target", "protein_target", "fiber_target", "nutrient_needs",
     "health_conditions", "bmi", "activity_level", "goal", "diet_goal",
     "dietary_goal", "health_target", "nutrition", "nutritional_profile",
-    # common column names in amanda_users_clean.xlsx
     "main_goal", "secondary_goals", "diet_type", "medical_conditions",
 }
 _PREF_COLS = {
@@ -61,7 +74,6 @@ _PREF_COLS = {
 _NUM_COLS = [
     "energy_kcal_per_100g", "proteins_per_100g", "carbohydrates_per_100g",
     "sugars_per_100g", "fat_per_100g", "fiber_per_100g", "salt_per_100g",
-    # Micronutrient axes (used by nutritional mode only)
     "vitamin_c_mg_per_100g", "potassium_mg_per_100g", "folate_ug_per_100g",
     "beta_carotene_ug_per_100g", "magnesium_mg_per_100g", "iron_mg_per_100g",
 ]
@@ -74,15 +86,16 @@ _TEXT_COLS = [
     "title", "type", "tags", "ciqual_group", "ciqual_subgroup",
     "meal_role", "meal_occasions", "nutritional_benefits", "short_description",
 ]
-# How each nutritional dimension contributes to a generic "healthy" baseline score
-_NUTRITION_WEIGHTS = {
-    "proteins_per_100g":      0.30,
-    "fiber_per_100g":         0.40,
-    "sugars_per_100g":       -0.15,
-    "salt_per_100g":         -0.15,
-}
 
-
+FRENCH_STOP_WORDS = [
+    "de", "du", "des", "le", "la", "les", "un", "une", "et",
+    "en", "au", "aux", "par", "pour", "sur", "dans", "avec",
+    "est", "son", "sa", "ses", "ce", "qui", "que", "ou", "si",
+    "ne", "pas", "plus", "très", "bien", "tout", "comme",
+    "mais", "donc", "car", "ni", "se", "on", "il", "elle",
+    "ils", "elles", "nous", "vous", "je", "tu", "y", "à",
+    "l", "d", "j", "m", "n", "s", "c", "qu",
+]
 class ContentBasedRecommender:
     """
     Content-based recommender using TF-IDF text similarity and
@@ -90,42 +103,91 @@ class ContentBasedRecommender:
     """
 
     def __init__(
-        self, catalogue_path: str, users_path: str, pairings_path: str = ""
+        self,
+        catalogue_path: str,
+        users_path: str,
+        pairings_path: str = "",
+        tfidf_cache_path: str = "",
+        recompute: bool = False,
     ) -> None:
         """Initialise recommender by loading catalogue, users, and optional pairings."""
+        _t_total = time.perf_counter()
+
+        _t0 = time.perf_counter()
         self._catalogue = self._load_catalogue(catalogue_path)
+        logger.debug("CB: load catalogue %.2fs", time.perf_counter() - _t0)
+
+        _t0 = time.perf_counter()
         self._users = pd.read_excel(users_path)
+        logger.debug("CB: load users %.2fs", time.perf_counter() - _t0)
+
         self._active_num_cols = [c for c in _NUM_COLS if c in self._catalogue.columns]
-        self._tfidf_vec, self._tfidf_matrix = self._build_text_features()
-        self._scaler, self._num_matrix = self._build_numerical_features()
+
+        _t0 = time.perf_counter()
+        self._tfidf_vec, self._tfidf_matrix = self._build_text_features(
+            cache_path=tfidf_cache_path, recompute=recompute
+        )
+        logger.debug("CB: TF-IDF %.2fs", time.perf_counter() - _t0)
+
+        _t0 = time.perf_counter()
+        self._num_matrix = self._build_numerical_features()
+        logger.debug("CB: numerical features %.2fs", time.perf_counter() - _t0)
+
+        _t0 = time.perf_counter()
+        self._env_scores = self._environmental_score()
+        logger.debug("CB: environmental scores %.2fs", time.perf_counter() - _t0)
+
         self._col_idx = {c: i for i, c in enumerate(self._active_num_cols)}
-        # Catalogue TF-IDF centroid — used as text signal when no user profile is available
         self._tfidf_centroid = np.asarray(self._tfidf_matrix.mean(axis=0))
-        # Flavour pairing cache — auto-detected at standard path if not given
+        self._nutrition_excluded_mask = np.array(
+            [is_nutrition_excluded(row) for _, row in self._catalogue.iterrows()],
+            dtype=bool,
+        )
+
+        _t0 = time.perf_counter()
         _ppath = pairings_path or str(
-            Path(catalogue_path).parent.parent / "processed" / "flavour_pairings.json"
+            Path(catalogue_path).parent.parent / "processed" / "flavour_pairings_534.json"
         )
         self._pairings = load_pairings(_ppath)
         if self._pairings:
             logger.info("Loaded flavour pairings for %d products.", len(self._pairings))
+        logger.debug("CB: load pairings %.2fs", time.perf_counter() - _t0)
+
         self._report_column_detection()
         for col in _MICRO_COLS:
             if col not in self._catalogue.columns:
                 logger.warning("Micronutrient column '%s' not in catalogue — skipped.", col)
-        _cache_path = str(Path(__file__).parent / "goal_weights_cache.json")
+
+        _t0 = time.perf_counter()
+        _cache_path = str(Path(__file__).parent / "goal_weights_cache_534.json")
         self._goal_weights_cache = _gwc.load_or_rebuild(_cache_path, self._users)
+        logger.debug("CB: goal weights cache %.2fs", time.perf_counter() - _t0)
+
+        _t0 = time.perf_counter()
+        _expanded_path = Path(__file__).resolve().parent.parent / "data" / "processed" / "expanded_constraints_534.json"
         try:
-            self._constraint_filter: ConstraintFilter | None = ConstraintFilter(
-                self._catalogue, self._users
+            expanded = load_expanded_constraints(str(_expanded_path))
+            self._constraint_filter: ConstraintFilter | None = ExpandedConstraintFilter(
+                self._catalogue, self._users, expanded
             )
-        except Exception as exc:
-            logger.warning("ConstraintFilter init failed: %s — pre-filtering disabled.", exc)
-            self._constraint_filter = None
+            logger.info("[Constraints] Loaded expanded constraints for %d users",
+                        len(expanded))
+        except FileNotFoundError:
+            logger.warning(
+                "[Constraints] expanded_constraints_534.json not found — "
+                "falling back to static ConstraintFilter. "
+                "Run Phase1/build/03_expand.py to generate it."
+            )
+            self._constraint_filter = ConstraintFilter(self._catalogue, self._users)
+        logger.debug("CB: constraint filter %.2fs", time.perf_counter() - _t0)
+
         if "price" in self._catalogue.columns:
             self._prices = self._catalogue["price"].fillna(0.0).values.astype(float)
         else:
             logger.warning("'price' column missing from catalogue — basket prices will be 0.0.")
             self._prices = np.zeros(len(self._catalogue))
+
+        logger.debug("CB loaded in %.1fs", time.perf_counter() - _t_total)
 
     # ------------------------------------------------------------------
     # Loading & feature building
@@ -137,25 +199,87 @@ class ContentBasedRecommender:
         df.insert(0, "product_id", [f"P{i + 1:04d}" for i in range(len(df))])
         return df.reset_index(drop=True)
 
-    def _build_text_features(self):
-        """Build TF-IDF matrix over text catalogue columns."""
+    def _build_text_features(self, cache_path: str = "", recompute: bool = False):
+        """Build TF-IDF matrix over text catalogue columns, with optional disk cache."""
+        if not recompute and cache_path and Path(cache_path).exists():
+            with open(cache_path, "rb") as fh:
+                vec, matrix = pickle.load(fh)
+            if matrix.shape[0] != len(self._catalogue):
+                logger.info(
+                    "TF-IDF cache has %d rows but catalogue has %d — recomputing",
+                    matrix.shape[0], len(self._catalogue),
+                )
+            else:
+                logger.info("TF-IDF loaded from cache")
+                return vec, matrix
+
         cols = [c for c in _TEXT_COLS if c in self._catalogue.columns]
         docs = (
             self._catalogue[cols]
             .fillna("")
             .apply(lambda row: " ".join(str(v) for v in row), axis=1)
         )
-        vec = TfidfVectorizer(min_df=1, stop_words="english")
+        vec = TfidfVectorizer(min_df=1, stop_words=FRENCH_STOP_WORDS)
         matrix = vec.fit_transform(docs)
+
+        if cache_path:
+            Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
+            with open(cache_path, "wb") as fh:
+                pickle.dump((vec, matrix), fh)
+            logger.info("TF-IDF recomputed and saved to cache")
+
         return vec, matrix
 
-    def _build_numerical_features(self):
+    def _build_numerical_features(self) -> np.ndarray:
         """Build min-max scaled numerical feature matrix from nutritional columns."""
         if not self._active_num_cols:
-            return None, np.zeros((len(self._catalogue), 1))
+            return np.zeros((len(self._catalogue), 1))
         data = self._catalogue[self._active_num_cols].fillna(0).values.astype(float)
-        scaler = MinMaxScaler()
-        return scaler, scaler.fit_transform(data)
+        # Cap beta-carotene before scaling so outlier carrot variants (13200 µg/100g)
+        # don't compress all other products' scores. See BETA_CAROTENE_CAP.
+        if "beta_carotene_ug_per_100g" in self._active_num_cols:
+            bc_idx = self._active_num_cols.index("beta_carotene_ug_per_100g")
+            data[:, bc_idx] = np.minimum(data[:, bc_idx], BETA_CAROTENE_CAP)
+        return MinMaxScaler().fit_transform(data)
+
+    def _environmental_score(self) -> np.ndarray:
+        """
+        Compute a per-item environmental score from four catalogue axes:
+        CO2 (inverted), eco-impact score, organic certification, and local sourcing.
+        Returns values in [0, 1] — higher is better for the environment.
+        Axes that are absent from the catalogue are silently skipped; the remaining
+        axes are averaged with equal weight.
+        """
+        n = len(self._catalogue)
+        axes: list[np.ndarray] = []
+
+        if "co2_kg_per_kg" in self._catalogue.columns:
+            co2 = pd.to_numeric(self._catalogue["co2_kg_per_kg"], errors="coerce").fillna(0).values
+            co2_max = co2.max()
+            # Invert: lower CO2 footprint → higher score
+            axes.append((co2_max - co2) / (co2_max + 1e-9))
+
+        if "env_score_mpt" in self._catalogue.columns:
+            env = pd.to_numeric(self._catalogue["env_score_mpt"], errors="coerce").fillna(0).values
+            env_max = env.max()
+            axes.append(env / (env_max + 1e-9))
+
+        for col in ("is_bio", "is_local"):
+            if col in self._catalogue.columns:
+                raw = self._catalogue[col].fillna(False)
+                if raw.dtype == object:
+                    # String-stored booleans ("True"/"False"/"oui"/"non")
+                    arr = raw.apply(
+                        lambda v: 1.0 if str(v).lower().strip() in ("true", "1", "yes", "oui") else 0.0
+                    ).values.astype(float)
+                else:
+                    arr = raw.astype(float).values
+                axes.append(arr)
+
+        if not axes:
+            return np.zeros(n)
+
+        return np.mean(np.column_stack(axes), axis=1)
 
     def _report_column_detection(self) -> None:
         """Log which user DataFrame columns were matched to history/nutrition/pref buckets."""
@@ -174,78 +298,19 @@ class ContentBasedRecommender:
     def recommend(
         self,
         user_id: Any,
-        mode: str = "home",
-        k: int = 10,
+        k: int = 5,
         history: list[str] | None = None,
+        basket: list[str] | None = None,
+        mode: str = "with_history",
     ) -> list[dict]:
         """
-        Return up to k recommendations, auto-selecting cold_start or with_history.
+        Delegate to recommend_personalised().
 
-        Parameters
-        ----------
-        user_id : id value or integer row index in users.xlsx
-        mode    : ignored — routing is automatic based on history presence
-        k       : number of recommendations
-        history : explicit list of purchased product titles (overrides users.xlsx)
+        mode="cold_start"   → profile-only; history argument is ignored
+        mode="with_history" → history passed through as-is (default)
         """
-        user_row = self._get_user(user_id)
-        purchase_history = history or self._parse_history(user_row)
-        print(f"[DEBUG content_based.recommend] user={user_id}, history_arg={history!r}, resolved={purchase_history!r}")
-
-        goal_weights = self._resolve_goal_weights(user_row)
-        logger.debug("Nutritional goal weights: %s", goal_weights)
-
-        if purchase_history:
-            recs = self._recommend_with_history(user_row, purchase_history, k)
-            mode_label = "with_history"
-        else:
-            recs = self._recommend_cold_start(user_row, k)
-            mode_label = "cold_start"
-
-        self._print_recommendations(mode_label, recs, user_id)
-        return recs
-
-    def recommend_nutritional(self, user_id: Any, k: int = 10) -> list[dict]:
-        """
-        Return top-k products ranked by a weighted nutritional score.
-        Hard constraint violations and dislikes are excluded before ranking.
-        Reason strings cite the nutrients most relevant to the user's specific goals.
-        """
-        user_row     = self._get_user(user_id)
-        goal_weights = self._get_goal_weights_for_user(user_id, user_row)
-        logger.debug("Nutritional goal weights: %s", goal_weights)
-
-        scores = self._nutrition_score_v2(goal_weights)
-
-        # Pre-filter: set excluded products to -1 so they sort last
-        excluded = self._get_excluded_catalogue_indices(user_id, user_row)
-        if excluded:
-            scores = scores.copy()
-            scores[list(excluded)] = -1.0
-
-        sorted_idx = np.argsort(scores)[::-1]
-        top_idx = [int(i) for i in sorted_idx if scores[i] >= 0][:k]
-
-        recs = []
-        for rank, idx in enumerate(top_idx, start=1):
-            row  = self._catalogue.iloc[idx]
-            pid  = str(row["product_id"])
-            name = str(row.get("title", pid))
-            recs.append({
-                "rank":         rank,
-                "product_id":   pid,
-                "product_name": name,
-                "section":      "Best Nutritional Fit",
-                "score":        round(float(scores[idx]), 4),
-                "reason":       self._generate_reason_nutritional_v3(idx, goal_weights, user_row),
-            })
-
-        self._print_recommendations("nutritional", recs, user_id)
-        return recs
-
-    def get_candidates(self, user_id: Any, k: int = 10) -> list[dict]:
-        """Return top-k candidate products for user_id using cold-start scoring."""
-        return self.recommend(user_id, k=k)
+        effective_history = None if mode == "cold_start" else history
+        return self.recommend_personalised(user_id, k=k, history=effective_history, basket=basket)
 
     # -- Nutritional-mode helpers ---------------------------------------------
 
@@ -275,9 +340,11 @@ class ContentBasedRecommender:
                 for df in (blocked_df, disliked_df):
                     if not df.empty and "product_id" in df.columns:
                         excluded_pids.update(df["product_id"].astype(str))
-            except Exception:
-                # Fall through to direct dislike matching below
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "ConstraintFilter.filter failed for user %s: %s — falling back to direct dislike matching.",
+                    user_id, exc,
+                )
 
         if not excluded_pids and user_row is not None:
             raw = user_row.get("disliked_foods", "")
@@ -303,13 +370,21 @@ class ContentBasedRecommender:
         return set(self._catalogue.index[cat_pids.isin(excluded_pids)].tolist())
 
     def _nutrition_score_v2(self, goal_weights: dict) -> np.ndarray:
-        """Weighted sum across all goal axes, normalized to [0, 1]."""
+        """Weighted sum across all goal axes, normalized to [0, 1].
+
+        Spices, dried herbs, and nuts are zeroed out after normalization because their
+        extreme per-100g values (e.g. thyme: 37 g fibre/100 g) are misleading — they
+        are consumed in 5–20 g servings and cannot realistically deliver the implied
+        nutritional benefit.  They remain available via taste and environmental signals.
+        """
         score = np.zeros(len(self._catalogue))
         for col, w in goal_weights.items():
             if col in self._col_idx:
                 score += w * self._num_matrix[:, self._col_idx[col]]
         lo, hi = score.min(), score.max()
-        return (score - lo) / (hi - lo + 1e-9)
+        scores = (score - lo) / (hi - lo + 1e-9)
+        scores[self._nutrition_excluded_mask] = 0.0
+        return scores
 
     def _generate_reason_nutritional_v3(
         self, idx: int, goal_weights: dict, user_row: pd.Series | None
@@ -327,10 +402,10 @@ class ContentBasedRecommender:
             if col not in self._col_idx:
                 continue
             normed = float(self._num_matrix[idx, self._col_idx[col]])
-            if w >= 0.6:
+            if w >= GOAL_WEIGHT_MEANINGFUL_THRESHOLD:
                 if normed > 0:  # skip axes where product has none of this nutrient
                     meaningful.append((col, True, normed))
-            elif w <= -0.4:
+            elif w <= GOAL_WEIGHT_AVOIDANCE_THRESHOLD:
                 meaningful.append((col, False, 1.0 - normed))
 
         if not meaningful:
@@ -385,7 +460,7 @@ class ContentBasedRecommender:
             for col, w in goal_weights.items()
             if w > 0 and col in self._col_idx
         ]
-        qualifying = [(col, v) for col, v in pos_axes if v >= 0.6]
+        qualifying = [(col, v) for col, v in pos_axes if v >= NUTRIENT_VALUE_FALLBACK_THRESHOLD]
         qualifying.sort(key=lambda x: -x[1])
         top2 = qualifying[:2] or sorted(pos_axes, key=lambda x: -x[1])[:2]
 
@@ -402,223 +477,6 @@ class ContentBasedRecommender:
 
         goal_desc = _gwc.goal_label(user_row)
         return f"High in {' and '.join(parts)}, aligning with your {goal_desc} goal."
-
-    def create_basket(self, user_id: Any, max_price: float) -> dict:
-        """
-        Build a budget-constrained shopping basket using nutritional goal scoring.
-
-        Returns {"products": [...], "total_price": float, "budget_used_pct": float}
-        Strategy (maximise / minimise / fixed_6) is derived from the user's main_goal.
-        """
-        user_row     = self._get_user(user_id)
-        goal_weights = self._get_goal_weights_for_user(user_id, user_row)
-        scores       = self._nutrition_score_v2(goal_weights)
-        strategy     = _gwc.basket_strategy(user_row)
-
-        excluded = self._get_excluded_catalogue_indices(user_id, user_row)
-        if excluded:
-            scores = scores.copy()
-            scores[list(excluded)] = -1.0
-
-        sorted_idx   = [int(i) for i in np.argsort(scores)[::-1] if scores[i] >= 0]
-        target_count = {"maximise": None, "minimise": 3, "fixed_6": 6}[strategy]
-
-        products: list[dict] = []
-        total = 0.0
-        for idx in sorted_idx:
-            if target_count is not None and len(products) >= target_count:
-                break
-            price = float(self._prices[idx])
-            if total + price > max_price:
-                continue
-            row  = self._catalogue.iloc[idx]
-            pid  = str(row["product_id"])
-            name = str(row.get("title", pid))
-            products.append({
-                "product_id":   pid,
-                "product_name": name,
-                "price":        round(price, 2),
-                "reason":       self._generate_reason_nutritional_v3(idx, goal_weights, user_row),
-            })
-            total += price
-
-        budget_pct = round(total / max_price * 100, 1) if max_price > 0 else 0.0
-        return {
-            "products":        products,
-            "total_price":     round(total, 2),
-            "budget_used_pct": budget_pct,
-        }
-
-    def recommend_basket(self, basket: list[str], k: int = 5) -> list[dict]:
-        """
-        Return up to k products that complement the given basket.
-
-        Primary source: flavour pairing cache (LLM-generated reasons).
-        Fallback / top-up: TF-IDF vector similarity if cache returns fewer than k results.
-
-        Parameters
-        ----------
-        basket : list of product title strings already in the basket
-        k      : number of recommendations to return
-        """
-        if not basket:
-            return []
-
-        basket_ids = self._titles_to_ids(basket)
-        basket_set = set(basket_ids)
-        recs: list[dict] = []
-
-        # ── Primary: pairing cache ────────────────────────────────────────
-        if self._pairings:
-            hits = get_complements(basket_ids, self._pairings, self._catalogue, k=k)
-            for rank, hit in enumerate(hits, start=1):
-                rows = self._catalogue[self._catalogue["product_id"] == hit["product_id"]]
-                if rows.empty:
-                    continue
-                row = rows.iloc[0]
-                product_name = str(row.get("title", hit["product_id"]))
-                r = hit["reason"].rstrip(".")
-                reason_clause = r[0].lower() + r[1:] if r else "they complement each other"
-                recs.append({
-                    "rank":         rank,
-                    "product_id":   hit["product_id"],
-                    "product_name": product_name,
-                    "section":      "Pairs Well",
-                    "score":        0.0,
-                    "reason":       (
-                        f"{product_name} pairs well with your "
-                        f"{hit['matched_basket_name']} — {reason_clause}."
-                    ),
-                })
-
-        # ── Fallback / supplement: TF-IDF vector similarity ──────────────
-        if len(recs) < k:
-            already   = {r["product_id"] for r in recs} | basket_set
-            needed    = k - len(recs)
-            start_rank = len(recs) + 1
-
-            basket_indices = self._match_history(basket)
-            if basket_indices:
-                avg_vec = np.asarray(self._tfidf_matrix[basket_indices].mean(axis=0))
-                scores  = cosine_similarity(avg_vec, self._tfidf_matrix).flatten()
-            else:
-                query_vec = self._tfidf_vec.transform([" ".join(basket)])
-                scores    = cosine_similarity(query_vec, self._tfidf_matrix).flatten()
-
-            if "product_id" in self._catalogue.columns:
-                for i, pid in enumerate(self._catalogue["product_id"].astype(str)):
-                    if pid in already:
-                        scores[i] = -1.0
-
-            top_idx    = np.argsort(scores)[::-1][:needed]
-            bname      = basket[0] if basket else "your basket"
-            for rank, idx in enumerate(top_idx, start=start_rank):
-                row  = self._catalogue.iloc[idx]
-                pid  = str(row.get("product_id", f"P{idx:04d}"))
-                name = str(row.get("title", pid))
-                recs.append({
-                    "rank":         rank,
-                    "product_id":   pid,
-                    "product_name": name,
-                    "section":      "Pairs Well",
-                    "score":        round(float(scores[idx]), 4),
-                    "reason":       f"{name} complements your basket well.",
-                })
-
-        for i, r in enumerate(recs, start=1):
-            r["rank"] = i
-
-        self._print_recommendations("basket", recs, basket)
-        return recs
-
-    def _titles_to_ids(self, titles: list[str]) -> list[str]:
-        """Map product title strings to product_id strings using the catalogue."""
-        if "title" not in self._catalogue.columns or "product_id" not in self._catalogue.columns:
-            return []
-        cat_titles = self._catalogue["title"].str.lower().str.strip()
-        ids: list[str] = []
-        for t in titles:
-            tl = t.lower().strip()
-            exact = self._catalogue[cat_titles == tl]
-            if not exact.empty:
-                ids.append(str(exact.iloc[0]["product_id"]))
-                continue
-            partial = self._catalogue[cat_titles.str.contains(tl, regex=False)]
-            if not partial.empty:
-                ids.append(str(partial.iloc[0]["product_id"]))
-        return ids
-
-    # ------------------------------------------------------------------
-    # Cold-start: profile text similarity + nutritional balance
-    # ------------------------------------------------------------------
-
-    def _recommend_cold_start(self, user_row: pd.Series | None, k: int) -> list[dict]:
-        """Score catalogue by profile text similarity; fall back to centroid if no profile."""
-        query = self._user_text_query(user_row)
-        if query.strip():
-            # User profile text found — score by similarity to user's stated preferences
-            query_vec = self._tfidf_vec.transform([query])
-            text_scores = cosine_similarity(query_vec, self._tfidf_matrix).flatten()
-        else:
-            # No profile text available — score by proximity to the catalogue centroid.
-            # Products closest to the "average" product description are the most broadly
-            # relevant for a new user with no stated preferences.
-            text_scores = cosine_similarity(
-                self._tfidf_centroid, self._tfidf_matrix
-            ).flatten()
-
-        goal_scores = self._nutrition_goal_score(user_row)
-        scores = _TEXT_WEIGHT_COLD * text_scores + _GOAL_WEIGHT_COLD * goal_scores
-
-        top_idx = np.argsort(scores)[::-1][:k]
-        return self._indices_to_recs(top_idx, scores, section="Based on Your Profile", user_row=user_row)
-
-    # ------------------------------------------------------------------
-    # With history: average feature vector -> nearest neighbours
-    # ------------------------------------------------------------------
-
-    def _recommend_with_history(
-        self,
-        user_row: pd.Series | None,
-        history: list[str],
-        k: int,
-    ) -> list[dict]:
-        """Score catalogue by blended (user profile + history average) feature vectors."""
-        print(f"[DEBUG content_based] history ({len(history)} items): {history!r}")
-        hist_indices = self._match_history(history)
-        print(f"[DEBUG content_based] matched {len(hist_indices)}/{len(history)} items in catalogue")
-
-        if not hist_indices:
-            # History items not in catalogue — degrade gracefully to cold start
-            return self._recommend_cold_start(user_row, k)
-
-        hist_set = set(hist_indices)
-
-        # Blend user profile text with history text average (60/40)
-        hist_text_avg = np.asarray(self._tfidf_matrix[hist_indices].mean(axis=0))
-        user_query = self._user_text_query(user_row)
-        if user_query.strip():
-            user_text_arr = np.asarray(self._tfidf_vec.transform([user_query]).todense())
-            blended_text  = 0.6 * user_text_arr + 0.4 * hist_text_avg
-        else:
-            blended_text = hist_text_avg
-        text_scores = cosine_similarity(blended_text, self._tfidf_matrix).flatten()
-
-        avg_num = self._num_matrix[hist_indices].mean(axis=0, keepdims=True)
-        num_scores = cosine_similarity(avg_num, self._num_matrix).flatten()
-
-        goal_scores = self._nutrition_goal_score(user_row)
-
-        scores = (_TEXT_WEIGHT * text_scores
-                  + _HISTORY_NUM_WEIGHT * num_scores
-                  + _GOAL_WEIGHT * goal_scores)
-        scores[list(hist_set)] = -1.0  # exclude already-bought products
-
-        top_idx = np.argsort(scores)[::-1][:k]
-        return self._indices_to_recs(
-            top_idx, scores, section="Similar to Your Purchases", user_row=user_row,
-            history=history,
-        )
 
     # ------------------------------------------------------------------
     # Helpers
@@ -657,40 +515,6 @@ class ContentBasedRecommender:
                 parts.append(str(user_row[col]))
         return " ".join(parts)
 
-    def _resolve_goal_weights(self, user_row: pd.Series | None) -> dict:
-        """Parse user profile and return the nutritional dimension weights to apply."""
-        weights = dict(_NUTRITION_WEIGHTS)
-
-        goal_text = ""
-        if user_row is not None:
-            for col in user_row.index:
-                if _col_norm(col) in _NUTRITION_COLS and pd.notna(user_row[col]):
-                    goal_text += " " + str(user_row[col]).lower()
-
-        if any(k in goal_text for k in ("protein", "muscle", "strength")):
-            weights["proteins_per_100g"] = 0.50
-        if any(k in goal_text for k in ("fibre", "fiber", "digest", "gut")):
-            weights["fiber_per_100g"] = 0.55
-        if any(k in goal_text for k in ("weight loss", "calorie", "low cal", "diet")):
-            weights["fiber_per_100g"]       = max(weights.get("fiber_per_100g", 0), 0.35)
-            weights["energy_kcal_per_100g"] = -0.20
-        if any(k in goal_text for k in ("low sugar", "sugar", "diabet")):
-            weights["sugars_per_100g"] = -0.30
-        if any(k in goal_text for k in ("low salt", "sodium", "blood pressure", "hypertension")):
-            weights["salt_per_100g"] = -0.30
-
-        return weights
-
-    def _nutrition_goal_score(self, user_row: pd.Series | None) -> np.ndarray:
-        """Compute per-product nutritional goal scores from the user's profile weights."""
-        weights = self._resolve_goal_weights(user_row)
-        score = np.zeros(len(self._catalogue))
-        for col, w in weights.items():
-            if col in self._col_idx:
-                score += w * self._num_matrix[:, self._col_idx[col]]
-        lo, hi = score.min(), score.max()
-        return (score - lo) / (hi - lo + 1e-9)
-
     def _match_history(self, history: list[str]) -> list[int]:
         """Map product name strings to catalogue row indices."""
         if "title" not in self._catalogue.columns:
@@ -700,11 +524,19 @@ class ContentBasedRecommender:
         for item in history:
             item_l = item.lower().strip()
 
+            # 0. Direct product_id match (e.g. "P0001", "P0013")
+            if "product_id" in self._catalogue.columns:
+                pid_rows = self._catalogue.index[
+                    self._catalogue["product_id"].astype(str) == item
+                ].tolist()
+                if pid_rows:
+                    indices.append(pid_rows[0])
+                    continue
+
             # 1. Exact title match
             exact = self._catalogue.index[titles == item_l].tolist()
             if exact:
                 indices.append(exact[0])
-                print(f"[DEBUG content_based._match_history] '{item}' -> exact title match (row {exact[0]})")
                 continue
 
             # 2. Partial match: catalogue title contains the full item string
@@ -713,7 +545,6 @@ class ContentBasedRecommender:
             ].tolist()
             if partial:
                 indices.append(partial[0])
-                print(f"[DEBUG content_based._match_history] '{item}' -> partial title match (row {partial[0]})")
                 continue
 
             # 3. First-word match: fruit/veg type (handles "melon bio - espagne" -> "melon …")
@@ -724,7 +555,6 @@ class ContentBasedRecommender:
                 ].tolist()
                 if fw:
                     indices.append(fw[0])
-                    print(f"[DEBUG content_based._match_history] '{item}' -> first-word match '{first_word}' (row {fw[0]})")
                     continue
 
             # 4. Product-ID normalisation: "prod_042" -> "P0042" -> catalogue product_id lookup
@@ -736,48 +566,10 @@ class ContentBasedRecommender:
                 ].tolist()
                 if pid_rows:
                     indices.append(pid_rows[0])
-                    print(f"[DEBUG content_based._match_history] '{item}' -> product_id match '{norm_pid}' (row {pid_rows[0]})")
                     continue
 
-            print(f"[DEBUG content_based._match_history] '{item}' -> NO MATCH")
+            logger.debug("_match_history: no match for %r", item)
         return indices
-
-    def _pick_history_match(self, idx: int, history: list[str]) -> str:
-        """Return the most relevant history item for this catalogue row (by type/tags match)."""
-        row = self._catalogue.iloc[idx]
-        prod_text = " ".join(
-            str(row.get(f, "") or "").lower()
-            for f in ("type", "tags", "ciqual_group", "title")
-        )
-        for item in history:
-            if item.lower().strip() in prod_text:
-                return item
-        return history[0]
-
-    def _generate_reason_nutritional(self, idx: int) -> str:
-        """Generic nutritional reason for catalogue rows when no user profile is available."""
-        highlight = {
-            "fiber_per_100g":       "high in fibre",
-            "proteins_per_100g":    "a good protein source",
-            "sugars_per_100g":      "naturally sweet (low added sugar needed)",
-            "energy_kcal_per_100g": "energy-dense",
-        }
-        best_label, best_normed = None, -1.0
-        for col, label in highlight.items():
-            if col in self._col_idx:
-                val = self._num_matrix[idx, self._col_idx[col]]
-                if val > best_normed:
-                    best_normed, best_label = val, label
-
-        if best_label:
-            raw_col = next(c for c, l in highlight.items() if l == best_label)
-            raw_val = self._catalogue.iloc[idx].get(raw_col, None)
-            suffix = f" ({raw_val:.1f} per 100 g)" if pd.notna(raw_val) else ""
-            return f"Recommended because it is {best_label}{suffix}, aligning with your nutritional goals."
-
-        tags = str(self._catalogue.iloc[idx].get("tags", "") or
-                   self._catalogue.iloc[idx].get("type", "unknown"))
-        return f"Recommended based on content similarity ({tags.split(',')[0].strip()})."
 
     def _generate_reason_might_like(
         self, idx: int, user_row: "pd.Series | None",
@@ -824,14 +616,13 @@ class ContentBasedRecommender:
             pref_clause = diet
 
         if not pref_clause:
-            return "This is a popular choice among customers with a similar profile."
+            return "A well-rounded choice based on the overall catalogue — add more preferences to your profile for personalised picks."
 
         lang = "fr" if any(c in _fr_chars for c in pref_clause) else "en"
 
         # Item-specific second half: consumption_text -> short_description ->
-        # recommendation_tags -> title+type. Deduplicate across items in the same list.
+        # recommendation_tags -> title. Deduplicate across items in the same list.
         item_title = _ifield("title")
-        item_type  = _ifield("type")
 
         _storage_prefixes = ("conserver", "conservez", "a conserver", "stocker")
 
@@ -872,34 +663,418 @@ class ContentBasedRecommender:
             return f"En accord avec votre goût pour {pref_clause}, vous pourriez apprécier — {item_hint}."
         return f"Based on your preference for {pref_clause}, you might enjoy this — {item_hint}."
 
-    def _indices_to_recs(
+    # ------------------------------------------------------------------
+    # Personalised mode
+    # ------------------------------------------------------------------
+
+    def _cold_taste_scores(self, user_row: pd.Series | None) -> np.ndarray:
+        """TF-IDF cosine similarity from user profile text, normalized to [0, 1].
+
+        Raw cosine similarities are near-zero for all products in cold-start mode
+        (typical max ~0.09) because the user's profile text is short and sparse.
+        Normalizing to the observed [min, max] range ensures the taste signal still
+        differentiates between products even when absolute similarities are low.
+        Without this, taste_weight=0.52 contributes at most 0.052 to the final score
+        while nutrition at weight=0.33 contributes up to 0.33, making taste irrelevant.
+        """
+        query = self._user_text_query(user_row)
+        if query.strip():
+            raw = cosine_similarity(
+                self._tfidf_vec.transform([query]), self._tfidf_matrix
+            ).flatten()
+        else:
+            raw = cosine_similarity(self._tfidf_centroid, self._tfidf_matrix).flatten()
+        min_t, max_t = raw.min(), raw.max()
+        if max_t - min_t > 1e-6:
+            return (raw - min_t) / (max_t - min_t)
+        return raw
+
+    def _generate_reason_environmental(self, idx: int) -> str:
+        """Cite eco-credentials of this catalogue item."""
+        row = self._catalogue.iloc[idx]
+
+        def _is_true(v) -> bool:
+            if isinstance(v, bool):
+                return v
+            try:
+                if pd.isna(v):
+                    return False
+            except (TypeError, ValueError):
+                pass
+            return str(v).lower().strip() in ("true", "1", "yes", "oui", "vrai")
+
+        traits: list[str] = []
+        if _is_true(row.get("is_bio", False)):
+            traits.append("organically grown")
+        if _is_true(row.get("is_local", False)):
+            traits.append("locally sourced")
+        co2 = pd.to_numeric(row.get("co2_kg_per_kg"), errors="coerce")
+        if pd.notna(co2) and float(co2) < 1.0:
+            traits.append(f"low CO₂ footprint ({float(co2):.2f} kg/kg)")
+
+        if not traits:
+            return "A strong environmental choice, well suited to your preferences."
+        return (
+            f"A strong environmental choice — {', '.join(traits)}"
+            f" and well suited to your preferences."
+        )
+
+    def recommend_personalised(
         self,
-        indices: np.ndarray,
-        scores: np.ndarray,
-        section: str,
-        user_row: "pd.Series | None" = None,
-        history: "list[str] | None" = None,
+        user_id: Any,
+        k: int = 5,
+        history: list[str] | None = None,
+        basket: "list[str] | None" = None,
     ) -> list[dict]:
-        """Convert catalogue row indices to recommendation dicts."""
-        recs = []
-        used_item_hints: set[str] = set()
-        for rank, idx in enumerate(indices, start=1):
-            row = self._catalogue.iloc[idx]
-            if user_row is not None and section != "Best Nutritional Fit":
-                reason = self._generate_reason_might_like(idx, user_row, used_item_hints)
-                if history and section == "Similar to Your Purchases":
-                    hist_item = self._pick_history_match(int(idx), history)
-                    reason += f" You've also bought {hist_item} before — this pairs naturally with it."
+        """
+        Rank catalogue items by a profile-derived weighted combination of
+        taste (TF-IDF), nutrition (goal-weighted), and environmental impact.
+
+        When basket is non-empty two adjustments apply independently:
+          - Nutritional gap filling: blends goal weights toward under-covered axes.
+          - Flavour diversity: penalises items too similar to the basket contents.
+
+        Returns up to k dicts, each including component scores, the three
+        weights, and basket_adjusted=True when basket adjustments were applied.
+        """
+        user_row         = self._get_user(user_id)
+        purchase_history = history or self._parse_history(user_row)
+
+        # Derive user-specific signal weights, adjusted by current basket coverage
+        weights      = get_basket_aware_weights(user_row, basket, self._catalogue)
+        taste_weight = weights["taste"]
+        nutri_weight = weights["nutrition"]
+        env_weight   = weights["environmental"]
+        logger.info(
+            "[CB] Basket coverage state: %s (mean=%.2f, min=%.2f) "
+            "→ weights: taste=%.2f, nutr=%.2f, env=%.2f",
+            weights.get("coverage_state", "no basket"),
+            weights.get("mean_coverage", 0.0),
+            weights.get("min_coverage", 0.0),
+            taste_weight, nutri_weight, env_weight,
+        )
+
+        # ── Taste scores: blended profile+history or cold-start ──────────
+        if purchase_history:
+            hist_indices = self._match_history(purchase_history)
+            if hist_indices:
+                hist_text_avg = np.asarray(self._tfidf_matrix[hist_indices].mean(axis=0))
+                user_query    = self._user_text_query(user_row)
+                if user_query.strip():
+                    user_text_arr = np.asarray(
+                        self._tfidf_vec.transform([user_query]).todense()
+                    )
+                    blended_text = HISTORY_BLEND_WEIGHT * user_text_arr + HISTORY_BLEND_WEIGHT * hist_text_avg
+                else:
+                    blended_text = hist_text_avg
+                _bnorm = float(np.linalg.norm(blended_text))
+                if _bnorm > 1e-9:
+                    blended_text = blended_text / _bnorm
+                taste_scores = cosine_similarity(blended_text, self._tfidf_matrix).flatten()
+                _min_t, _max_t = taste_scores.min(), taste_scores.max()
+                if _max_t - _min_t > 1e-6:
+                    taste_scores = (taste_scores - _min_t) / (_max_t - _min_t)
             else:
-                reason = self._generate_reason_nutritional(idx)
+                taste_scores = self._cold_taste_scores(user_row)
+        else:
+            taste_scores = self._cold_taste_scores(user_row)
+
+        # ── Basket matching (shared by both adjustments) ─────────────────
+        basket_indices: list[int] = []
+        diversity_fired  = False
+        gap_fired        = False
+        weakest_display  = ""      # human-readable name of worst-covered nutrient
+        weakest_col      = ""      # catalogue column name for per-item value lookup
+        effective_nutrition_weights: dict = {}   # filled below
+
+        if basket:
+            basket_indices = self._match_history(basket)
+            if not basket_indices:
+                logger.warning(
+                    "[ContentBased] recommend_personalised: no basket items matched "
+                    "catalogue — skipping basket-aware adjustments"
+                )
+
+        # ── Flavour diversity penalty ─────────────────────────────────────
+        if basket_indices:
+            try:
+                basket_avg = np.asarray(
+                    self._tfidf_matrix[basket_indices].mean(axis=0)
+                )
+                basket_sim   = cosine_similarity(basket_avg, self._tfidf_matrix).flatten()
+                taste_scores = np.clip(taste_scores - BASKET_SIMILARITY_PENALTY * basket_sim, 0.0, 1.0)
+                diversity_fired = True
+            except Exception as exc:
+                logger.warning(
+                    "[ContentBased] recommend_personalised: diversity penalty failed: %s",
+                    exc,
+                )
+
+        # ── Nutritional gap filling ───────────────────────────────────────
+        goal_weights = self._get_goal_weights_for_user(user_id, user_row)
+        effective_nutrition_weights = dict(goal_weights)
+
+        if basket_indices:
+            try:
+                basket_products = [
+                    {"product_id": str(self._catalogue.iloc[i]["product_id"])}
+                    for i in basket_indices
+                ]
+                safe_user_row = user_row if user_row is not None else pd.Series(dtype=object)
+                coverage      = compute_basket_coverage(
+                    basket_products, self._catalogue, safe_user_row
+                )
+                days_covered = coverage.get("days_covered", {})
+
+                raw_gaps: dict[str, float] = {}
+                for short_name, days in days_covered.items():
+                    col = _SHORT_TO_COL.get(short_name)
+                    if col and col in self._col_idx:
+                        raw_gaps[col] = max(0.0, 1.0 - float(days))
+
+                max_gap = max(raw_gaps.values(), default=0.0)
+                if max_gap > 1e-9:
+                    gap_weights_norm = {col: g / max_gap for col, g in raw_gaps.items()}
+                    for col, g in gap_weights_norm.items():
+                        static = goal_weights.get(col, 0.0)
+                        effective_nutrition_weights[col] = GAP_URGENCY_WEIGHT * g + STATIC_GOAL_WEIGHT * static
+                    gap_fired       = True
+                    weakest_short   = coverage.get("weakest_nutrient", "")
+                    weakest_col     = _SHORT_TO_COL.get(weakest_short, "")
+                    weakest_display = (
+                        NUTRIENT_DISPLAY.get(weakest_col)
+                        or _gwc.DISPLAY_NAMES.get(weakest_col, weakest_short)
+                    )
+                else:
+                    logger.info(
+                        "[ContentBased] recommend_personalised: all basket axes "
+                        "fully covered — using static goal weights"
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "[ContentBased] recommend_personalised: nutritional gap "
+                    "computation failed: %s — using static goal weights", exc,
+                )
+
+        nutrition_scores = self._nutrition_score_v2(effective_nutrition_weights)
+        env_scores       = self._env_scores
+
+        final_scores = (
+            taste_weight * taste_scores
+            + nutri_weight * nutrition_scores
+            + env_weight   * env_scores
+        )
+
+        # ── Pairing cache boost ────────────────────────────────────
+        pairing_map: dict[str, dict] = {}
+        if basket_indices and self._pairings:
+            try:
+                basket_pids_for_pair = [
+                    str(self._catalogue.iloc[i]["product_id"]) for i in basket_indices
+                ]
+                complements = get_complements(
+                    basket_pids_for_pair, self._pairings, self._catalogue, k=k * 2
+                )
+                if complements:
+                    basket_idx_set = set(basket_indices)
+                    pid_to_catidx = {
+                        str(self._catalogue.iloc[i]["product_id"]): i
+                        for i in range(len(self._catalogue))
+                    }
+                    for comp in complements:
+                        catidx = pid_to_catidx.get(comp["product_id"])
+                        if catidx is not None and catidx not in basket_idx_set:
+                            final_scores[catidx] = min(
+                                float(final_scores[catidx]) * PAIRING_BOOST, 1.0
+                            )
+                            pairing_map[comp["product_id"]] = comp
+            except Exception as exc:
+                logger.warning(
+                    "[ContentBased] recommend_personalised: pairing boost failed: %s", exc
+                )
+
+        excluded = self._get_excluded_catalogue_indices(user_id, user_row)
+        if excluded or basket_indices:
+            final_scores = final_scores.copy()
+            if excluded:
+                final_scores[list(excluded)] = -1.0
+            if basket_indices:
+                final_scores[basket_indices] = -1.0
+
+        pool_idx = [
+            int(i) for i in np.argsort(final_scores)[::-1]
+            if final_scores[i] >= 0
+        ][:3 * k]
+
+        def _assign_primary_nutrient(cat_idx: int) -> "str | None":
+            eligible = {
+                col: w for col, w in effective_nutrition_weights.items()
+                if w > 0.2 and col in self._col_idx
+            }
+            if not eligible:
+                eligible = {
+                    col: 1.0 for col in effective_nutrition_weights
+                    if col in self._col_idx
+                }
+            best_axis: "str | None" = None
+            best_val = -1.0
+            for col in eligible:
+                v = float(self._num_matrix[cat_idx, self._col_idx[col]])
+                if v > best_val:
+                    best_val, best_axis = v, col
+            return best_axis
+
+        selected_idx: list[int] = []
+        deprioritised_cb: list[tuple[int, float]] = []
+        covered_nutrients: set[str] = set()
+        covered_families: set[str] = set()
+
+        for idx in pool_idx:
+            if len(selected_idx) >= k:
+                break
+            pn  = _assign_primary_nutrient(idx)
+            fam = get_family(str(self._catalogue.iloc[idx].get("title", "")))
+            sc  = float(final_scores[idx])
+            nu_pen  = pn is not None and pn in covered_nutrients
+            fam_pen = fam in covered_families
+            if not nu_pen and not fam_pen:
+                selected_idx.append(idx)
+                if pn:
+                    covered_nutrients.add(pn)
+                covered_families.add(fam)
+            else:
+                if nu_pen:
+                    sc *= NUTRIENT_OVERLAP_PENALTY_CB
+                if fam_pen:
+                    sc *= FAMILY_OVERLAP_PENALTY_CB
+                deprioritised_cb.append((idx, sc))
+
+        if len(selected_idx) < k:
+            deprioritised_cb.sort(key=lambda x: -x[1])
+            for idx, _ in deprioritised_cb[: k - len(selected_idx)]:
+                selected_idx.append(idx)
+
+        n_gap    = max(2, k // 5 + 1) if basket else 0
+        n_normal = k - n_gap
+        top_idx  = selected_idx[:n_normal]
+
+        # Determine dominant signal for non-basket reason routing
+        # Restrict to the 3 signal keys — the full weights dict may also contain
+        # string-valued metadata keys (coverage_state, n_uncovered, …) that would
+        # cause a str-vs-float TypeError if passed to max().
+        _SIGNAL_KEYS   = ("taste", "nutrition", "environmental")
+        dominant       = max(_SIGNAL_KEYS, key=weights.__getitem__)
+        sorted_signals = sorted(_SIGNAL_KEYS, key=weights.__getitem__, reverse=True)
+        second_signal  = sorted_signals[1] if len(sorted_signals) > 1 else None
+        _SIGNAL_LABEL  = {
+            "taste":         "taste profile",
+            "nutrition":     "nutritional goals",
+            "environmental": "environmental impact",
+        }
+
+        basket_was_used = bool(basket_indices)
+        used_item_hints: set[str] = set()
+        recs: list[dict] = []
+
+        for rank, idx in enumerate(top_idx, start=1):
+            row  = self._catalogue.iloc[idx]
+            pid  = str(row["product_id"])
+            name = str(row.get("title", pid))
+
+            # ── Basket-aware reason routing ───────────────────
+            if pid in pairing_map:
+                comp = pairing_map[pid]
+                r = comp["reason"].rstrip(".")
+                reason_clause = r[0].lower() + r[1:] if r else "they complement each other"
+                reason = (
+                    f"{name} pairs well with your "
+                    f"{comp['matched_basket_name']} — {reason_clause}."
+                )
+            elif basket_was_used and gap_fired:
+                item_val_str = ""
+                if weakest_col and weakest_col in self._col_idx:
+                    raw_val = row.get(weakest_col)
+                    if pd.notna(raw_val):
+                        unit = _gwc.UNITS.get(weakest_col, "")
+                        item_val_str = f"{float(raw_val):.1f}{unit}"
+                if item_val_str:
+                    reason = (
+                        f"Your basket is currently low on {weakest_display} — "
+                        f"this adds {item_val_str}/100g and complements your taste profile."
+                    )
+                else:
+                    reason = (
+                        f"Your basket is currently low on {weakest_display} — "
+                        f"this complements your taste profile."
+                    )
+            elif basket_was_used and diversity_fired:
+                reason = (
+                    "A good complement to your basket — adds variety while "
+                    "matching your taste preferences."
+                )
+            else:
+                if dominant == "taste":
+                    reason = self._generate_reason_might_like(idx, user_row, used_item_hints)
+                elif dominant == "nutrition":
+                    reason = self._generate_reason_nutritional_v3(idx, goal_weights, user_row)
+                else:
+                    reason = self._generate_reason_environmental(idx)
+                if second_signal:
+                    reason += f" Also scores well on {_SIGNAL_LABEL[second_signal]}."
+
             recs.append({
-                "rank":         rank,
-                "product_id":   str(row["product_id"]),
-                "product_name": str(row.get("title", row["product_id"])),
-                "section":      section,
-                "score":        round(float(scores[idx]), 4),
-                "reason":       reason,
+                "rank":             rank,
+                "product_id":       pid,
+                "product_name":     name,
+                "section":          "Personalised",
+                "score":            round(float(final_scores[idx]), 4),
+                "reason":           reason,
+                "taste_score":      round(float(taste_scores[idx]),     4),
+                "nutrition_score":  round(float(nutrition_scores[idx]), 4),
+                "env_score":        round(float(env_scores[idx]),       4),
+                "taste_weight":     round(taste_weight, 4),
+                "nutrition_weight": round(nutri_weight, 4),
+                "env_weight":       round(env_weight,   4),
+                "basket_adjusted":  basket_was_used,
+                "personalised":     True,
             })
+
+        # Gap-filling slots (only when basket was resolved)
+        if n_gap and basket_indices:
+            _already_pids = {r["product_id"] for r in recs}
+            _basket_items = [
+                {"product_id": str(self._catalogue.iloc[i]["product_id"])}
+                for i in basket_indices
+            ]
+            _safe_user = user_row if user_row is not None else pd.Series(dtype=object)
+            try:
+                _gap_items = get_gap_filling_products(
+                    _basket_items, self._catalogue, _safe_user,
+                    _already_pids, n_gap,
+                )
+                for gi in _gap_items:
+                    recs.append({
+                        "rank":             len(recs) + 1,
+                        "product_id":       gi["product_id"],
+                        "product_name":     gi["product_name"],
+                        "section":          "Nutritional Gap",
+                        "score":            0.0,
+                        "reason":           gi["reason"],
+                        "gap_fill":         True,
+                        "gap_nutrient":     gi["gap_nutrient"],
+                        "taste_score":      0.0,
+                        "nutrition_score":  0.0,
+                        "env_score":        0.0,
+                        "taste_weight":     round(taste_weight, 4),
+                        "nutrition_weight": round(nutri_weight, 4),
+                        "env_weight":       round(env_weight,   4),
+                        "basket_adjusted":  True,
+                        "personalised":     True,
+                    })
+            except Exception as exc:
+                logger.warning("[CB] Gap-filling failed: %s", exc)
+
+        self._print_recommendations("personalised", recs, user_id)
         return recs
 
     # ------------------------------------------------------------------
@@ -915,6 +1090,7 @@ class ContentBasedRecommender:
             "with_history": "With Purchase History",
             "nutritional":  "Nutritional Goal Fit",
             "basket":       "Basket Complement",
+            "personalised": "Personalised  (taste + nutrition + environment)",
         }.get(mode, mode)
         print(f"\n{'=' * 62}")
         print(f"  Content-Based Recommendations  |  {label}")
@@ -954,10 +1130,14 @@ if __name__ == "__main__":
 
     print(f"\nRunning content-based examples for user: {_first_user!r}\n")
 
-    # --- Cold start: no history ---
-    print(">>> Cold start (no history)")
+    # --- Personalised: cold start (no history) ---
+    print(">>> recommend() — personalised, cold start")
     rec.recommend(_first_user, k=5)
 
-    # --- With history ---
-    print(">>> With purchase history")
+    # --- Personalised: with history ---
+    print(">>> recommend() — personalised, with history")
     rec.recommend(_first_user, k=5, history=["Banana", "Spinach", "Lemon"])
+
+    # --- Basket-aware personalised (basket triggers complement logic internally) ---
+    print(">>> recommend() — basket-aware personalised")
+    rec.recommend(_first_user, k=5, basket=["Banana", "Spinach"])

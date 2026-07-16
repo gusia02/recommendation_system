@@ -1,6 +1,6 @@
 """
 build/04_pairings.py — Step 4
-Build the offline flavour pairing matrix → data/processed/flavour_pairings.json.
+Build the offline flavour pairing matrix → data/processed/flavour_pairings_534.json.
 Incremental: skips products already in cache. Use --force to reprocess all.
 
 Run from project root:
@@ -20,7 +20,7 @@ import pandas as pd
 from Phase1.pairings.pairing_builder import build_all_pairings
 
 CATALOGUE_PATH = ROOT / "data" / "clean" / "amanda_products_clean.xlsx"
-PAIRINGS_CACHE = ROOT / "data" / "processed" / "flavour_pairings.json"
+PAIRINGS_CACHE = ROOT / "data" / "processed" / "flavour_pairings_534.json"
 
 api_key = os.environ.get("OPENAI_API_KEY")
 if not api_key:

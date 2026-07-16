@@ -42,7 +42,6 @@ _DEFAULT: dict[str, float] = {
 # All 10 axes in canonical order
 ALL_AXES: list[str] = list(_DEFAULT.keys())
 
-# Human-readable display names
 DISPLAY_NAMES: dict[str, str] = {
     "proteins_per_100g":           "Protein",
     "fiber_per_100g":              "Fibre",
@@ -242,29 +241,3 @@ def goal_label(user_row: pd.Series | None) -> str:
     return "nutritional goals"
 
 
-_MAXIMISE_GOALS = {
-    "sport_performance", "prise_muscle",
-    "menus_famille_sains", "menus_famille_halal", "budget_serre",
-}
-_MINIMISE_GOALS = {
-    "perdre_du_poids", "reduire_sucre",
-    "diabete_type2_prudence", "cholesterol_prudence",
-}
-
-
-def basket_strategy(user_row: pd.Series | None) -> str:
-    """
-    Return the basket-filling strategy for this user.
-
-    'maximise' — as many items as possible (sport, muscle, family, budget goals)
-    'minimise' — top 3 high-quality items (weight loss, sugar/cholesterol goals)
-    'fixed_6'  — target 6 items (default for all other goals)
-    """
-    if user_row is None:
-        return "fixed_6"
-    goal = str(user_row.get("main_goal", "")).strip().lower()
-    if goal in _MAXIMISE_GOALS:
-        return "maximise"
-    if goal in _MINIMISE_GOALS:
-        return "minimise"
-    return "fixed_6"

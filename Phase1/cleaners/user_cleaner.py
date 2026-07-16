@@ -117,6 +117,8 @@ _WHITESPACE = re.compile(r"\s+")
 _BUDGET_NUM = re.compile(r"(\d+[\.,]?\d*)")
 _TIME_NUM   = re.compile(r"(\d+)")
 
+DEFAULT_COOKING_TIME_MIN = 180  # fallback cooking time when no duration can be parsed
+
 # ── controlled vocabulary for diet_type ──────────────────────────────────────
 # Applied after accent removal + lowercase, so only post-cleaning forms needed.
 _DIET_TYPE_MAP: dict[str, str] = {
@@ -132,17 +134,14 @@ _DIET_TYPE_MAP: dict[str, str] = {
     "pescatarien": "pescetarien",
 }
 
-# ── null-like tokens to collapse to "" ───────────────────────────────────────
 _NULL_TOKENS = {"aucune", "aucun", "none", "null", "nan", "n/a", "na", "-", ""}
 
-# ── constraint fields: get null-normalized + deduplicated ────────────────────
 _CONSTRAINT_FIELDS = {
     "allergies", "intolerances", "strict_exclusions",
     "disliked_foods", "liked_foods",
     "medical_conditions", "dietary_precautions",
 }
 
-# ── boolean fields ────────────────────────────────────────────────────────────
 _BOOL_FIELDS = {"pregnancy", "batch_cooking", "accept_substitutions", "medical_disclaimer"}
 _BOOL_TRUE   = {"oui", "yes", "true", "1", "1.0", "vrai"}
 _BOOL_FALSE  = {"non", "no", "false", "0", "0.0", "faux"}
@@ -186,10 +185,10 @@ def _extract_cooking_time(val: object) -> int:
     None / missing               → 180
     """
     if val is None or (isinstance(val, float) and str(val) == "nan"):
-        return 180
+        return DEFAULT_COOKING_TIME_MIN
     s = str(val).lower()
     if not any(c.isdigit() for c in s):
-        return 180
+        return DEFAULT_COOKING_TIME_MIN
     h_match = re.search(r"(\d+)\s*h", s)
     m_match = re.search(r"(\d+)\s*min", s)
     if h_match:
@@ -199,7 +198,7 @@ def _extract_cooking_time(val: object) -> int:
     if m_match:
         return int(m_match.group(1))
     plain = _TIME_NUM.search(s)
-    return int(plain.group(1)) if plain else 180
+    return int(plain.group(1)) if plain else DEFAULT_COOKING_TIME_MIN
 
 
 def _extract_time_horizon_months(val: object) -> int | None:
@@ -273,6 +272,7 @@ def _dedup_tokens(val: str) -> str:
 # ── main ──────────────────────────────────────────────────────────────────────
 
 def clean_users(df: pd.DataFrame) -> pd.DataFrame:
+    """Clean and normalise a raw user profiles DataFrame using FIELD_MAP column mappings."""
     available = {k: v for k, v in FIELD_MAP.items() if k in df.columns}
     missing   = set(FIELD_MAP.keys()) - set(available.keys())
     if missing:
@@ -333,6 +333,7 @@ def clean_users(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_users_from_file(path: str) -> pd.DataFrame:
+    """Load a raw user profiles Excel file and return the cleaned DataFrame."""
     return clean_users(pd.read_excel(path))
 
 if __name__ == "__main__":

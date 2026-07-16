@@ -2,9 +2,9 @@
 Build FAISS indices over the cleaned product catalogue.
 
 Two indices are written to data/processed/:
-  faiss_struct.index     — IndexFlatL2, 17-dim structured vectors
-  faiss_text.index       — IndexFlatIP, 384-dim L2-normalised text vectors
-  index_product_ids.json — ordered list of product_ids matching index row order
+  faiss_struct_534.index     — IndexFlatL2, 17-dim structured vectors
+  faiss_text_534.index       — IndexFlatIP, 384-dim L2-normalised text vectors
+  index_product_ids_534.json — ordered list of product_ids matching index row order
 
 Usage
 -----
@@ -12,7 +12,7 @@ from Phase2.retrieval.index_builder import build_index
 
 summary = build_index(
     catalogue_path="data/clean/amanda_products_clean.xlsx",
-    enriched_path="data/processed/enriched_products.json",
+    enriched_path="data/processed/enriched_products_534.json",
     out_dir="data/processed",
 )
 """
@@ -64,7 +64,7 @@ def build_index(
             enriched_lookup = {k.strip().lower(): v for k, v in json.load(fh).items()}
         logger.info("Loaded %d enriched product texts.", len(enriched_lookup))
     else:
-        logger.warning("enriched_products.json not found — text fallback for all products.")
+        logger.warning("enriched_products_534.json not found — text fallback for all products.")
 
     # ── Structured vectors ────────────────────────────────────────────────────
     logger.info("Building structured vectors (%d-dim)...", len(STRUCT_AXES))
@@ -119,9 +119,9 @@ def build_index(
     index_text.add(text_vecs)
 
     # ── Save ──────────────────────────────────────────────────────────────────
-    struct_path = out / "faiss_struct.index"
-    text_path   = out / "faiss_text.index"
-    ids_path    = out / "index_product_ids.json"
+    struct_path = out / "faiss_struct_534.index"
+    text_path   = out / "faiss_text_534.index"
+    ids_path    = out / "index_product_ids_534.json"
 
     faiss.write_index(index_struct, str(struct_path))
     faiss.write_index(index_text,   str(text_path))

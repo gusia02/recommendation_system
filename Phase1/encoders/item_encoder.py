@@ -13,12 +13,10 @@ Two vectors per product:
     Optionally enriched by LLM before encoding (see enrich_product_text())
 """
 
-import json
 import logging
 import time
 import numpy as np
 import pandas as pd
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -42,15 +40,17 @@ QUALITY_AXES = [
 ]
 
 MICRONUTRIENT_AXES = [
-    "vitamin_c_mg_per_100g",      # mg/100g
-    "potassium_mg_per_100g",      # mg/100g
+    "vitamin_c_mg_per_100g",
+    "potassium_mg_per_100g",
     "folate_ug_per_100g",         # µg/100g  (raw CIQUAL g/100g × 1e6)
     "beta_carotene_ug_per_100g",  # µg/100g  (raw CIQUAL g/100g × 1e6)
-    "magnesium_mg_per_100g",      # mg/100g
-    "iron_mg_per_100g",           # mg/100g
+    "magnesium_mg_per_100g",
+    "iron_mg_per_100g",
 ]
 
 STRUCT_AXES = NUTRITION_AXES + QUALITY_AXES + MICRONUTRIENT_AXES  # 17-dim total
+
+MAX_ENRICHMENT_TOKENS = 300  # LLM response length cap for enrich_product_text()
 
 
 def _safe_float(val, default: float = np.nan) -> float:
@@ -149,7 +149,7 @@ def enrich_product_text(
         try:
             response = client.chat.completions.create(
                 model=model,
-                max_tokens=300,
+                max_tokens=MAX_ENRICHMENT_TOKENS,
                 messages=[{"role": "user", "content": prompt}],
             )
             return response.choices[0].message.content.strip()
@@ -159,15 +159,6 @@ def enrich_product_text(
             else:
                 logger.warning("LLM failed — using raw text: %s", e)
                 return raw_text
-
-
-def load_enriched_products(path: str) -> dict[str, str]:
-    """Load the JSON file of LLM-enriched product texts keyed by product title."""
-    p = Path(path)
-    if not p.exists():
-        raise FileNotFoundError(f"Run scripts/enrich_products.py first. Not found: {path}")
-    with open(p, encoding="utf-8") as f:
-        return json.load(f)
 
 
 def load_products(path: str) -> pd.DataFrame:

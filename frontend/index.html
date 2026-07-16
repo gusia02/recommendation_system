@@ -10,11 +10,7 @@
     :root {
       --ca:      #1565c0;
       --cb:      #bf360c;
-      --badge-cb-bg:   #0d47a1;
-      --badge-cf-bg:   #4a148c;
-      --badge-llm-bg:  #1b5e20;
-      --badge-nutr-bg: #00695c;
-      --badge-p2-bg:   #4e342e;
+      --badge-pers-bg:    #4527a0;
       --green:   #2e7d32;
       --gold:    #f9a825;
       --bg:      #f0f2f5;
@@ -66,7 +62,6 @@
     }
     #setup-status { font-size: 0.8rem; color: var(--muted); }
 
-    /* ── Main grid ── */
     #main {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -137,8 +132,6 @@
       flex-shrink: 0;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-
-    .items-hint { font-size: 0.71rem; color: var(--muted); }
 
     /* ── Add-to-basket button on rec items ── */
     .btn-add-basket {
@@ -238,8 +231,6 @@
     .basket-picker:focus-within { border-color: #1565c0; box-shadow: 0 0 0 2px rgba(21,101,192,0.15); }
     .basket-picker.disabled { background: #f5f5f5; cursor: not-allowed; }
 
-    .basket-tags { display: contents; }
-
     .basket-tag {
       background: #e3f2fd;
       color: #0d47a1;
@@ -295,7 +286,7 @@
       border-bottom: 1px solid #f5f5f5;
     }
     .basket-option:last-child { border-bottom: none; }
-    .basket-option:hover, .basket-option.hi { background: #e3f2fd; }
+    .basket-option:hover { background: #e3f2fd; }
     .basket-empty-hint {
       padding: 8px 10px;
       font-size: 0.78rem;
@@ -345,6 +336,8 @@
     .rec-name { font-weight: 600; font-size: 0.88rem; }
     .rec-pid { font-size: 0.72rem; color: var(--muted); margin-left: 4px; font-weight: 400; }
     .rec-reason { font-size: 0.78rem; color: #555; margin-top: 2px; line-height: 1.4; }
+    .rec-price-info { font-size: 0.75rem; color: #2e7d32; margin-top: 2px; font-weight: 500; }
+    .rec-price-kg { color: #888; font-weight: 400; }
     .score-breakdown { font-size: 0.7rem; color: var(--muted); margin-top: 2px; font-family: monospace; letter-spacing: 0.01em; }
 
     /* ── Stars ── */
@@ -421,12 +414,6 @@
     .btn-primary:hover:not(:disabled) { background: #1976d2; }
     .btn-outline { background: var(--surface); color: #1565c0; border: 1px solid #1565c0; }
     .btn-outline:hover:not(:disabled) { background: #e3f2fd; }
-    .btn-chat { background: #1b5e20; color: white; border-radius: 20px; padding: 7px 18px; }
-    .btn-chat:hover { background: #2e7d32; }
-    .btn-chat.active { background: #388e3c; }
-    .btn-icon { background: none; border: none; cursor: pointer; font-size: 1rem; color: var(--muted); padding: 4px 8px; border-radius: 4px; }
-    .btn-icon:hover { background: #f0f0f0; color: var(--text); }
-
     /* ── Method badge ── */
     .mbadge {
       padding: 2px 8px;
@@ -436,11 +423,15 @@
       color: white;
       letter-spacing: 0.02em;
     }
-    .mbadge.content_based          { background: var(--badge-cb-bg); }
-    .mbadge.collaborative_filtering { background: var(--badge-cf-bg); }
-    .mbadge.llm                    { background: var(--badge-llm-bg); }
-    .mbadge.nutritional            { background: var(--badge-nutr-bg); }
-    .mbadge.phase2                 { background: var(--badge-p2-bg); }
+    .mbadge.personalised            { background: var(--badge-pers-bg); }
+
+    /* ── Personalised weight breakdown pills ── */
+    .weight-pills { display: flex; gap: 4px; margin-top: 5px; flex-wrap: wrap; }
+    .wpill { font-size: 0.67rem; font-weight: 600; padding: 2px 7px; border-radius: 10px; }
+    .wpill-taste { background: #e3f2fd; color: #1565c0; border: 1px solid #90caf9; }
+    .wpill-nutr  { background: #e8f5e9; color: #2e7d32; border: 1px solid #a5d6a7; }
+    .wpill-env    { background: #e0f2f1; color: #00695c; border: 1px solid #80cbc4; }
+    .wpill-basket { background: #fff3e0; color: #e65100; border: 1px solid #ffcc80; }
 
     /* ── Form controls ── */
     select, input[type="number"], input[type="text"] {
@@ -456,61 +447,6 @@
     select:disabled, input:disabled { background: #f5f5f5; color: #bdbdbd; cursor: not-allowed; }
     label { font-size: 0.8rem; font-weight: 500; color: var(--muted); }
 
-    /* ── Chat sidebar ── */
-    #chat-sidebar {
-      position: fixed;
-      top: 0; right: 0;
-      width: var(--sidebar);
-      height: 100vh;
-      background: var(--surface);
-      box-shadow: -4px 0 20px rgba(0,0,0,0.13);
-      transform: translateX(100%);
-      transition: transform 0.27s ease;
-      z-index: 200;
-      display: flex;
-      flex-direction: column;
-    }
-    #chat-sidebar.open { transform: translateX(0); }
-    #chat-hdr {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 13px 14px;
-      border-bottom: 1px solid var(--border);
-      background: #fafafa;
-      flex-shrink: 0;
-    }
-    #chat-hdr strong { font-size: 0.95rem; }
-    .chat-uid { font-size: 0.7rem; background: #e3f2fd; color: #1565c0; padding: 1px 7px; border-radius: 10px; font-weight: 600; margin-left: 6px; }
-    #chat-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-    .bubble {
-      max-width: 90%;
-      padding: 8px 11px;
-      border-radius: 12px;
-      font-size: 0.84rem;
-      line-height: 1.45;
-      word-break: break-word;
-    }
-    .bubble.user { align-self: flex-end; background: #1565c0; color: white; border-bottom-right-radius: 3px; }
-    .bubble.assistant { align-self: flex-start; background: #f1f3f4; color: var(--text); border-bottom-left-radius: 3px; }
-    .chat-lat { font-size: 0.68rem; color: var(--muted); padding-left: 3px; align-self: flex-start; }
-    .chat-rec { background: white; border: 1px solid #ddd; border-radius: 6px; padding: 7px 9px; margin-top: 5px; font-size: 0.79rem; }
-    .chat-rec-name { font-weight: 600; margin-bottom: 2px; }
-    .chat-rec-reason { color: #555; }
-    #chat-foot { display: flex; gap: 7px; padding: 10px 12px; border-top: 1px solid var(--border); flex-shrink: 0; }
-    #chat-input { flex: 1; padding: 8px 10px; }
-
-    /* ── CF static label ── */
-    .cf-mode-label {
-      font-size: 0.75rem;
-      color: #4a148c;
-      background: #f3e5f5;
-      border: 1px solid #ce93d8;
-      border-radius: 4px;
-      padding: 4px 8px;
-      font-weight: 500;
-      white-space: nowrap;
-    }
 
     /* ── User profile card ── */
     #profile-card {
@@ -523,7 +459,40 @@
       opacity: 0;
       transition: opacity 0.25s ease;
       gap: 16px;
+      flex-wrap: wrap;
     }
+    .pc-constraints {
+      flex: 0 0 100%;
+      border-top: 1px solid #c5cae9;
+      padding-top: 8px;
+      margin-top: 2px;
+    }
+    .pc-constraint-hdr {
+      font-size: 0.73rem;
+      font-weight: 700;
+      color: #555;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 5px;
+    }
+    .pc-constraint-row {
+      display: flex;
+      gap: 6px;
+      font-size: 0.79rem;
+      margin-bottom: 2px;
+      align-items: baseline;
+    }
+    .pc-constraint-lbl {
+      min-width: 150px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .pc-constraint-val.hard { color: #c62828; font-weight: 500; }
+    .pc-constraint-val.semi { color: #e65100; }
+    .pc-constraint-val.soft { color: #757575; }
+    .pc-constraint-none { font-size: 0.79rem; color: #2e7d32; font-weight: 500; }
     .pc-left {
       flex: 0 0 auto;
       min-width: 130px;
@@ -542,6 +511,15 @@
       font-size: 0.72rem;
       font-weight: 700;
       border: 1px solid #a5d6a7;
+    }
+    .pc-history {
+      margin-top: 7px;
+      font-size: 0.78rem;
+      color: var(--text);
+    }
+    .pc-history.cold-start {
+      color: var(--muted);
+      font-style: italic;
     }
     .pc-right {
       flex: 1;
@@ -581,78 +559,360 @@
       flex-wrap: wrap;
     }
     .bc-product-row {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 6px 0;
+      padding: 4px 0;
       border-bottom: 1px solid #f5f5f5;
-      font-size: 0.84rem;
+      font-size: 0.85rem;
     }
     .bc-product-row:last-child { border-bottom: none; }
-    .bc-product-info { flex: 1; min-width: 0; }
     .bc-product-name { font-weight: 600; }
-    .bc-product-pid  { color: var(--muted); font-size: 0.72rem; margin-left: 4px; font-weight: 400; }
-    .bc-product-reason { font-size: 0.75rem; color: #555; margin-top: 2px; line-height: 1.35; }
-    .bc-product-price { font-weight: 700; min-width: 52px; text-align: right; font-size: 0.88rem; flex-shrink: 0; }
-    .bc-footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
-    .bc-total { display: flex; justify-content: space-between; font-weight: 700; font-size: 0.9rem; }
-    .bc-budget { font-size: 0.75rem; color: var(--muted); margin-top: 3px; }
-    .bc-over { font-size: 0.78rem; color: #c62828; margin-top: 4px; }
     .bc-empty { font-size: 0.85rem; color: var(--muted); padding: 10px 0; }
     .bc-results { margin-top: 12px; }
-    .bc-product-qty { font-size: 0.78rem; color: var(--muted); margin-left: 6px; }
+    .bc-target-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .bc-slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .bc-slider {
+      width: 130px;
+      cursor: pointer;
+      accent-color: #1565c0;
+    }
+    .bc-slider-label {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: #1565c0;
+      min-width: 46px;
+    }
+    .bc-slider-bound { font-size: 0.72rem; color: var(--muted); }
+    .bc-target-desc {
+      font-size: 0.75rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
     .bc-explanation {
-      margin-top: 12px;
-      padding: 12px 14px;
-      background: #f0f4ff;
-      border: 1px solid #c5cae9;
-      border-radius: var(--radius);
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid #e0e0e0;
       font-size: 0.85rem;
       line-height: 1.5;
       color: var(--text);
     }
-    .bc-price-error { color: #c62828; font-size: 0.78rem; }
     @keyframes bcFadeIn {
       from { opacity: 0; transform: translateY(6px); }
       to   { opacity: 1; transform: translateY(0); }
     }
-    .bc-nutri-section {
-      margin-top: 14px;
-      padding: 12px 14px;
+    /* ── Nutritional coverage cards ── */
+    .bc-coverage-section {
+      margin-top: 10px;
+      padding: 10px 12px;
       background: #f9fbe7;
       border: 1px solid #c5e1a5;
       border-radius: var(--radius);
       animation: bcFadeIn 0.4s ease;
     }
-    .bc-nutri-title {
-      font-weight: 700;
-      font-size: 0.85rem;
+    .bc-coverage-subtitle {
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .bc-coverage-cards {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 5px;
       margin-bottom: 8px;
-      color: #33691e;
     }
-    .bc-nutri-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-    .bc-nutri-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      background: #eeeeee;
-      border-radius: 12px;
-      padding: 3px 9px;
-      font-size: 0.76rem;
-      color: #424242;
+    .bc-cov-card {
+      background: white;
+      border: 1px solid #e0e0e0;
+      border-radius: 6px;
+      padding: 6px 8px;
+      flex: 1 1 0;
+      min-width: 0;
     }
-    .bc-nutri-badge .bv { font-weight: 700; }
-    .bc-nutri-highlights { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-    .bc-nutri-hl {
-      display: inline-block;
-      border-radius: 10px;
-      padding: 2px 8px;
-      font-size: 0.74rem;
+    .bc-cov-name  { font-size: 0.75rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 3px; }
+    .bc-cov-row   { display: flex; align-items: center; gap: 5px; }
+    .bc-cov-days  { font-size: 0.9rem; font-weight: 800; line-height: 1; flex-shrink: 0; }
+    .bc-cov-bar-wrap { flex: 1; height: 4px; background: #e0e0e0; border-radius: 2px; overflow: hidden; }
+    .bc-cov-bar-fill  { height: 100%; border-radius: 2px; transition: width 0.35s ease; }
+    .bc-coverage-summary {
+      font-size: 0.72rem;
       font-weight: 600;
+      margin-top: 4px;
+      margin-bottom: 2px;
     }
-    .bc-nutri-hl.green { background: #e8f5e9; color: #2e7d32; }
-    .bc-nutri-hl.blue  { background: #e3f2fd; color: #1565c0; }
-    .bc-nutri-empty { font-size: 0.8rem; color: var(--muted); }
+    .bc-coverage-footnote {
+      margin-top: 4px;
+      font-size: 0.70rem;
+      color: var(--muted);
+      font-style: italic;
+      line-height: 1.4;
+    }
+    .bc-basket-metrics {
+      margin-top: 8px;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+    .bc-basket-metrics-label { font-weight: 700; margin-right: 4px; }
+    .bc-basket-metric-val { font-weight: 700; }
+    .bc-basket-metric-val.green  { color: #2e7d32; }
+    .bc-basket-metric-val.orange { color: #e65100; }
+    .bc-basket-metric-val.red    { color: #c62828; }
+
+    .bc-composition-badge {
+      margin-top: 6px;
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 10px;
+      font-size: 0.74rem;
+      font-weight: 700;
+    }
+    .bc-composition-badge.green  { background: #e8f5e9; color: #2e7d32; }
+    .bc-composition-badge.orange { background: #fff3e0; color: #e65100; }
+    .bc-composition-badge.red    { background: #ffebee; color: #c62828; }
+
+    /* ── Coverage-state banner (below method selector, above rec list) ── */
+    .coverage-banner {
+      margin: 4px 0 8px 0;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+    .coverage-banner.low  { background: #fff8e1; color: #e65100; border-left: 3px solid #ffa000; }
+    .coverage-banner.high { background: #e8f5e9; color: #2e7d32; border-left: 3px solid #43a047; }
+
+    /* ── Live basket nutrition tracker ── */
+    .basket-nutri {
+      border-top: 1px solid #e8f5e9;
+      margin-top: 8px;
+      padding-top: 6px;
+    }
+    .basket-nutri-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.73rem;
+      font-weight: 700;
+      color: #2e7d32;
+      cursor: pointer;
+      padding: 2px 0 4px;
+      user-select: none;
+    }
+    .basket-nutri-chevron { font-size: 0.65rem; color: var(--muted); }
+    .basket-nutri-body { margin-top: 4px; }
+    .basket-nutri-pills {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 4px;
+      margin-bottom: 5px;
+    }
+    .basket-nutri-reco {
+      font-size: 0.74rem;
+      font-style: italic;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .basket-nutri-reco.ok { color: #2e7d32; font-style: normal; font-weight: 600; }
+
+    /* ── Basket item rows with quantity ── */
+    .basket-items { margin-top: 4px; }
+    .basket-item-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 0;
+      font-size: 0.79rem;
+      border-bottom: 1px solid #f0f4f8;
+    }
+    .basket-item-row:last-child { border-bottom: none; }
+    .basket-item-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #0d47a1;
+      font-size: 0.78rem;
+    }
+    .basket-qty-btn {
+      border: 1px solid #90caf9;
+      background: #e3f2fd;
+      color: #1565c0;
+      border-radius: 3px;
+      width: 18px;
+      height: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 0.8rem;
+      font-weight: 700;
+      flex-shrink: 0;
+      padding: 0;
+      line-height: 1;
+      user-select: none;
+    }
+    .basket-qty-btn:hover { background: #bbdefb; }
+    .basket-qty-val {
+      min-width: 100px;
+      text-align: center;
+      font-weight: 600;
+      font-size: 0.79rem;
+      color: #444;
+    }
+    .basket-item-price {
+      font-weight: 600;
+      font-size: 0.78rem;
+      min-width: 46px;
+      text-align: right;
+      color: #555;
+      flex-shrink: 0;
+    }
+    .basket-total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 0 0;
+      border-top: 1px solid #e0e0e0;
+      margin-top: 3px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+
+    /* ── Metrics row (Diversity · Novelty · Safety) ── */
+    .metrics-row {
+      display: flex;
+      gap: 8px;
+      margin: 4px 14px 4px;
+    }
+    .metric-card {
+      flex: 1;
+      background: #fafafa;
+      border: 1px solid #e0e0e0;
+      border-radius: 6px;
+      padding: 7px 10px 6px;
+      font-size: 0.78rem;
+      min-width: 0;
+    }
+    .metric-card-header {
+      font-size: 0.71rem;
+      color: #616161;
+      margin-bottom: 3px;
+      white-space: nowrap;
+    }
+    .metric-value {
+      font-weight: 700;
+      font-size: 0.88rem;
+      margin-bottom: 4px;
+      white-space: nowrap;
+    }
+    .metric-bar-wrap {
+      height: 4px;
+      border-radius: 3px;
+      background: #e0e0e0;
+      margin-bottom: 4px;
+      overflow: hidden;
+    }
+    .metric-bar-fill {
+      height: 100%;
+      border-radius: 3px;
+      transition: width 0.3s ease;
+    }
+    .metric-badge {
+      display: inline-block;
+      font-size: 0.66rem;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 3px;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+    }
+    .metric-pair {
+      font-size: 0.68rem;
+      color: #757575;
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .metrics-latency {
+      margin: 0 14px 8px;
+      text-align: right;
+      font-size: 0.71rem;
+      color: #9e9e9e;
+    }
+
+    /* ── Primary nutrient badge on rec items ── */
+    .nutri-badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 10px;
+      font-size: 0.7rem;
+      margin-right: 4px;
+      margin-bottom: 2px;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    .nutri-badge.great { font-weight: 700; }
+    .nutri-badge.good  { font-weight: 400; background: transparent; }
+    .nutri-badges      { margin-top: 3px; margin-bottom: 2px; line-height: 1.8; }
+    /* Great — solid filled */
+    .nutri-badge.great.vitamin-c     { background: #fff3e0; color: #e65100; }
+    .nutri-badge.great.beta-carotene { background: #fff8e1; color: #f57f17; }
+    .nutri-badge.great.folate        { background: #f3e5f5; color: #6a1b9a; }
+    .nutri-badge.great.potassium     { background: #e3f2fd; color: #1565c0; }
+    .nutri-badge.great.fiber         { background: #e8f5e9; color: #2e7d32; }
+    /* Good — outline only */
+    .nutri-badge.good.vitamin-c     { border: 1px solid #e65100; color: #e65100; }
+    .nutri-badge.good.beta-carotene { border: 1px solid #f57f17; color: #f57f17; }
+    .nutri-badge.good.folate        { border: 1px solid #6a1b9a; color: #6a1b9a; }
+    .nutri-badge.good.potassium     { border: 1px solid #1565c0; color: #1565c0; }
+    .nutri-badge.good.fiber         { border: 1px solid #2e7d32; color: #2e7d32; }
+    .gap-badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 10px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      margin-left: 6px;
+      white-space: nowrap;
+      vertical-align: middle;
+      background: #e0f2f1;
+      color: #00695c;
+      border: 1px solid #80cbc4;
+    }
+    @media (prefers-color-scheme: dark) {
+      .gap-badge { background: #004d40; color: #a7ffeb; border-color: #00796b; }
+    }
+    :root[data-theme="dark"]  .gap-badge { background: #004d40; color: #a7ffeb; border-color: #00796b; }
+    :root[data-theme="light"] .gap-badge { background: #e0f2f1; color: #00695c; border-color: #80cbc4; }
+
+    /* ── K toggle ── */
+    .k-toggle {
+      display: inline-flex;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .k-btn {
+      border: none;
+      background: white;
+      color: var(--text);
+      font-size: 0.84rem;
+      font-weight: 500;
+      padding: 5px 13px;
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+    .k-btn:not(:last-child) { border-right: 1px solid #ccc; }
+    .k-btn.active { background: #1565c0; color: white; }
+    .k-btn:hover:not(.active) { background: #e3f2fd; }
   </style>
 </head>
 <body>
@@ -663,7 +923,6 @@
     <span class="logo">🛒</span>
     <h1>Amanda A/B Test</h1>
   </div>
-  <button class="btn btn-chat" id="chat-toggle">💬 Ask Amanda</button>
 </header>
 
 <!-- ── Setup bar ── -->
@@ -673,8 +932,11 @@
     <option value="">Loading…</option>
   </select>
 
-  <label for="k-in">K</label>
-  <input id="k-in" type="number" value="5" min="1" max="20" style="width:58px">
+  <label>K</label>
+  <div class="k-toggle" id="k-toggle">
+    <button class="k-btn active" data-k="5">5</button>
+    <button class="k-btn" data-k="10">10</button>
+  </div>
 
   <button class="btn btn-primary" id="load-btn">Load</button>
   <span id="setup-status"></span>
@@ -686,8 +948,10 @@
     <div class="pc-uid" id="pc-uid"></div>
     <div class="pc-name" id="pc-name"></div>
     <span class="pc-diet hidden" id="pc-diet"></span>
+    <div class="pc-history" id="pc-history"></div>
   </div>
   <div class="pc-right" id="pc-fields"></div>
+  <div class="pc-constraints hidden" id="pc-constraints"></div>
 </div>
 
 <!-- ── Basket Creator ── -->
@@ -700,12 +964,17 @@
         <option value="llm" class="bc-llm-opt">LLM</option>
         <option value="phase2" class="phase2-opt">Phase2 Pipeline</option>
       </select>
-      <label for="bc-min-price">Min (€)</label>
-      <input id="bc-min-price" type="number" value="10" min="0" step="0.5" style="width:72px">
-      <label for="bc-max-price">Max (€)</label>
-      <input id="bc-max-price" type="number" value="30" min="0" step="0.5" style="width:72px">
+      <div class="bc-target-wrap">
+        <label>Nutritional target:</label>
+        <div class="bc-slider-wrap">
+          <span class="bc-slider-bound">1</span>
+          <input id="bc-target-days" type="range" min="1" max="7" step="0.5" value="3" class="bc-slider">
+          <span class="bc-slider-bound">7</span>
+          <span id="bc-target-days-label" class="bc-slider-label">3 days</span>
+        </div>
+        <div id="bc-target-desc" class="bc-target-desc">Cover 3 days of daily nutritional needs</div>
+      </div>
       <button class="btn btn-primary" id="bc-generate-btn">Generate Basket</button>
-      <span id="bc-price-error" class="bc-price-error hidden"></span>
       <div class="spinner hidden" id="bc-spinner"></div>
       <span id="bc-lat" style="font-size:0.75rem;color:var(--muted);"></span>
     </div>
@@ -728,15 +997,9 @@
           <option value="phase2" class="phase2-opt">Phase2 Pipeline</option>
         </select>
         <select class="goal-sel" data-panel="a" disabled>
-          <option value="might_like">What You Might Like</option>
-          <option value="nutritional">Best Nutritional</option>
-          <option value="basket">Complements of Basket</option>
+          <option value="cold_start">Cold Start</option>
+          <option value="with_history" selected>With History</option>
         </select>
-        <select class="history-sel hidden" data-panel="a" disabled>
-          <option value="cold_start">Cold Start (profile only)</option>
-          <option value="with_history">With History (profile + purchases)</option>
-        </select>
-        <span class="cf-mode-label hidden" id="cf-mode-label-a">Uses purchase history automatically</span>
         <span class="mbadge" id="badge-a"></span>
         <span class="basket-count hidden" id="basket-count-a"></span>
       </div>
@@ -754,10 +1017,23 @@
         </div>
         <div class="basket-picker-wrap">
           <div class="basket-picker" id="basket-picker-a">
-            <div class="basket-tags" id="basket-tags-a"></div>
             <input class="basket-search" id="basket-search-a" type="text" placeholder="Search to add products…" disabled autocomplete="off">
           </div>
           <div class="basket-dropdown hidden" id="basket-dropdown-a"></div>
+        </div>
+        <div class="basket-items" id="basket-tags-a"></div>
+        <div class="basket-total-row hidden" id="basket-total-a">
+          <span>Total</span><span id="basket-total-val-a">€0.00</span>
+        </div>
+        <div class="basket-nutri hidden" id="basket-nutri-a">
+          <div class="basket-nutri-hdr" onclick="toggleBasketNutriBody('a')">
+            🥗 Your basket nutrition
+            <span class="basket-nutri-chevron" id="basket-nutri-chevron-a">▲</span>
+          </div>
+          <div class="basket-nutri-body" id="basket-nutri-body-a">
+            <div class="basket-nutri-pills" id="basket-nutri-pills-a"></div>
+            <div class="basket-nutri-reco" id="basket-nutri-reco-a"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -768,9 +1044,11 @@
     <div class="p-warn hidden" id="warn-a">
       ⚠ Ratings exist — fetching will reset them for Panel A
     </div>
+    <div class="coverage-banner hidden" id="coverage-banner-a"></div>
     <div class="rec-list" id="recs-a">
       <div class="rec-empty">Select a user and click <strong>Get Recommendations</strong></div>
     </div>
+    <div id="diversity-a"></div>
   </div>
 
   <!-- Panel B -->
@@ -785,15 +1063,9 @@
           <option value="phase2" class="phase2-opt">Phase2 Pipeline</option>
         </select>
         <select class="goal-sel" data-panel="b" disabled>
-          <option value="might_like">What You Might Like</option>
-          <option value="nutritional">Best Nutritional</option>
-          <option value="basket">Complements of Basket</option>
+          <option value="cold_start">Cold Start</option>
+          <option value="with_history" selected>With History</option>
         </select>
-        <select class="history-sel hidden" data-panel="b" disabled>
-          <option value="cold_start">Cold Start (profile only)</option>
-          <option value="with_history">With History (profile + purchases)</option>
-        </select>
-        <span class="cf-mode-label hidden" id="cf-mode-label-b">Uses purchase history automatically</span>
         <span class="mbadge" id="badge-b"></span>
         <span class="basket-count hidden" id="basket-count-b"></span>
       </div>
@@ -811,10 +1083,23 @@
         </div>
         <div class="basket-picker-wrap">
           <div class="basket-picker" id="basket-picker-b">
-            <div class="basket-tags" id="basket-tags-b"></div>
             <input class="basket-search" id="basket-search-b" type="text" placeholder="Search to add products…" disabled autocomplete="off">
           </div>
           <div class="basket-dropdown hidden" id="basket-dropdown-b"></div>
+        </div>
+        <div class="basket-items" id="basket-tags-b"></div>
+        <div class="basket-total-row hidden" id="basket-total-b">
+          <span>Total</span><span id="basket-total-val-b">€0.00</span>
+        </div>
+        <div class="basket-nutri hidden" id="basket-nutri-b">
+          <div class="basket-nutri-hdr" onclick="toggleBasketNutriBody('b')">
+            🥗 Your basket nutrition
+            <span class="basket-nutri-chevron" id="basket-nutri-chevron-b">▲</span>
+          </div>
+          <div class="basket-nutri-body" id="basket-nutri-body-b">
+            <div class="basket-nutri-pills" id="basket-nutri-pills-b"></div>
+            <div class="basket-nutri-reco" id="basket-nutri-reco-b"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -825,9 +1110,11 @@
     <div class="p-warn hidden" id="warn-b">
       ⚠ Ratings exist — fetching will reset them for Panel B
     </div>
+    <div class="coverage-banner hidden" id="coverage-banner-b"></div>
     <div class="rec-list" id="recs-b">
       <div class="rec-empty">Select a user and click <strong>Get Recommendations</strong></div>
     </div>
+    <div id="diversity-b"></div>
   </div>
 
 </div><!-- #main -->
@@ -853,45 +1140,61 @@
   <span id="export-status"></span>
 </div>
 
-<!-- ── Chat sidebar ── -->
-<div id="chat-sidebar">
-  <div id="chat-hdr">
-    <div>
-      <strong>Ask Amanda</strong>
-      <span class="chat-uid" id="chat-uid"></span>
-    </div>
-    <button class="btn-icon" id="chat-close">✕</button>
-  </div>
-  <div id="chat-msgs"></div>
-  <div id="chat-foot">
-    <input id="chat-input" type="text" placeholder="Ask about products…" disabled>
-    <button class="btn btn-primary" id="chat-send" disabled>Send</button>
-  </div>
-</div>
-
 <!-- ── Script ── -->
 <script>
+// ── Tunable constants ────────────────────────────────────────────────────────────
+const DEFAULT_K           = 5;
+const DEFAULT_TARGET_DAYS = 3.0;
+
+const MAX_DROPDOWN_RESULTS   = 14;   // basket search: max matching products shown
+const DROPDOWN_BLUR_DELAY_MS = 160;  // delay before hiding dropdown so a click can register
+const PROFILE_CARD_FADE_MS   = 260;  // must match the #profile-card CSS transition duration
+const BASKET_NUTRI_DEBOUNCE_MS = 300; // delay before re-fetching basket nutrition after an edit
+
+// k-aware diversity thresholds, calibrated from diversity_calibration.py
+const DIVERSITY_THRESHOLDS = {
+  5:  { excellent: 0.46, good: 0.40, moderate: 0.30 },
+  10: { excellent: 0.44, good: 0.38, moderate: 0.28 },
+};
+const DIV_MAX = 0.65;  // domain ceiling for food sentence-embedding cosine distance
+
+const NOVELTY_HIGH = 3.7;
+const NOVELTY_GOOD = 2.5;
+const NOVELTY_LOW  = 1.0;
+const MAX_BITS = 4.70;  // -log2(1/26) — max possible with 26 users
+
+const NUT_RANGE_MAX          = 5;  // total nutrients tracked (Vitamin C, Beta-carotene, Folate, Potassium, Fiber)
+const NUT_RANGE_GOOD_MIN     = 4;
+const NUT_RANGE_MODERATE_MIN = 2;
+
+const BC_COVERAGE_FULL_RATIO   = 0.9;  // basket-creator coverage cards: days_covered/target >= this -> "on target"
+const COVERAGE_MODERATE_RATIO  = 0.5;  // shared "moderate" floor for both coverage displays
+const BASKET_NUTRI_FULL_RATIO  = 1.0;  // live basket nutrition pills: days_covered >= this -> fully covered
+
 // ── State ──────────────────────────────────────────────────────────────────────
 const S = {
   user_id: null,
-  k: 5,
+  k: DEFAULT_K,
   llm_available: false,
   phase2_available: false,
   panels: {
-    a: { method: 'content_based',          goal: 'might_like', history_mode: 'cold_start', recs: [], ratings: {}, items: [], latency_ms: null },
-    b: { method: 'collaborative_filtering', goal: 'might_like', history_mode: 'cold_start', recs: [], ratings: {}, items: [], latency_ms: null }
+    a: { method: 'content_based',          goal: 'with_history', recs: [], ratings: {}, items: [], quantities: {}, serving_sizes: {}, latency_ms: null, diversity: null, novelty: null, constraint_respect: null },
+    b: { method: 'collaborative_filtering', goal: 'with_history', recs: [], ratings: {}, items: [], quantities: {}, serving_sizes: {}, latency_ms: null, diversity: null, novelty: null, constraint_respect: null }
   },
-  chat: { open: false, history: [] }
 };
 
 // Catalogue product list for basket picker (loaded once)
 let CATALOGUE_PRODUCTS = [];
+// Maps product title → {id, price}, populated from /products_with_ids
+let _PRODUCT_ID_MAP = {};
+
+function _pid(name)      { const e = _PRODUCT_ID_MAP[name]; return e ? e.id                  : null; }
+function _price(name)    { const e = _PRODUCT_ID_MAP[name]; return e ? (e.price_per_serving || 0.0) : 0.0; }
 
 // ── Goal descriptions ──────────────────────────────────────────────────────────
 const GOAL_DESC = {
-  might_like:  'Personalized picks — No History uses your profile only, With History reads from the purchase records file',
-  nutritional: 'Products ranked by how well they match your nutritional goals',
-  basket:      'Complementary products that pair with what is in your current session cart',
+  cold_start:   'Personalised — no purchase history; recommendations based on your profile only',
+  with_history: 'Personalised — using your purchase history to refine recommendations',
 };
 
 // ── Initialise ─────────────────────────────────────────────────────────────────
@@ -899,6 +1202,12 @@ async function init() {
   await Promise.all([fetchUsers(), fetchStatus(), fetchProducts()]);
   initBasketPicker('a');
   initBasketPicker('b');
+  document.querySelectorAll('.k-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.k-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+  });
   // Apply goal-driven constraints for initial state
   onGoalChange('a');
   onGoalChange('b');
@@ -937,10 +1246,6 @@ async function fetchStatus() {
         o.textContent = 'LLM (API key not set)';
         o.style.color = '#aaa';
       });
-      const inp  = document.getElementById('chat-input');
-      const send = document.getElementById('chat-send');
-      inp.title  = 'OPENAI_API_KEY not set';
-      send.title = 'OPENAI_API_KEY not set';
       // Default basket creator to Phase2 when LLM is absent but Phase2 is ready
       const bcMethod = document.getElementById('bc-method');
       if (bcMethod && data.phase2_available) bcMethod.value = 'phase2';
@@ -958,8 +1263,21 @@ async function fetchStatus() {
 
 async function fetchProducts() {
   try {
-    const res = await fetch('/products');
-    CATALOGUE_PRODUCTS = await res.json();
+    const [res1, res2] = await Promise.all([
+      fetch('/products'),
+      fetch('/products_with_ids'),
+    ]);
+    CATALOGUE_PRODUCTS = await res1.json();
+    try {
+      const withIds = await res2.json();
+      withIds.forEach(({ id, title, price, price_per_serving }) => {
+        _PRODUCT_ID_MAP[title] = {
+          id,
+          price_per_kg:      price         || 0.0,
+          price_per_serving: price_per_serving || 0.0,
+        };
+      });
+    } catch (_) {}
   } catch (_) {
     CATALOGUE_PRODUCTS = [];
   }
@@ -977,7 +1295,7 @@ function initBasketPicker(panelId) {
     const selected = S.panels[panelId].items;
     const matches  = CATALOGUE_PRODUCTS
       .filter(p => p.toLowerCase().includes(q) && !selected.includes(p))
-      .slice(0, 14);
+      .slice(0, MAX_DROPDOWN_RESULTS);
 
     dropdown.innerHTML = '';
     if (!matches.length) {
@@ -1003,7 +1321,7 @@ function initBasketPicker(panelId) {
   });
 
   search.addEventListener('blur', () => {
-    setTimeout(() => dropdown.classList.add('hidden'), 160);
+    setTimeout(() => dropdown.classList.add('hidden'), DROPDOWN_BLUR_DELAY_MS);
   });
 
   search.addEventListener('keydown', e => {
@@ -1019,27 +1337,31 @@ function initBasketPicker(panelId) {
 function addBasketTag(panelId, name, fromRec) {
   if (!name || S.panels[panelId].items.includes(name)) return;
   S.panels[panelId].items.push(name);
+  S.panels[panelId].quantities[name] = 1;
   renderBasketTags(panelId);
   updateBasketCount(panelId);
+  scheduleBasketNutriUpdate(panelId);
   if (fromRec) {
     const nudge = document.getElementById(`refetch-${panelId}`);
     const span  = nudge.querySelector('span');
     const btn   = nudge.querySelector('.btn-refetch');
-    if (S.panels[panelId].goal === 'basket') {
-      span.textContent = 'Basket updated — re-fetch to see updated recommendations';
-      btn.classList.remove('hidden');
-    } else {
-      span.textContent = 'Added to basket — switch to Complements of Basket to use it';
-      btn.classList.add('hidden');
-    }
+    span.textContent = 'Basket updated — re-fetch to see updated recommendations';
+    btn.classList.remove('hidden');
     nudge.classList.remove('hidden');
   }
 }
 
 function removeBasketTag(panelId, name) {
   S.panels[panelId].items = S.panels[panelId].items.filter(p => p !== name);
+  delete S.panels[panelId].quantities[name];
   renderBasketTags(panelId);
   updateBasketCount(panelId);
+  if (!S.panels[panelId].items.length) {
+    if (_basketNutriTimers[panelId]) { clearTimeout(_basketNutriTimers[panelId]); _basketNutriTimers[panelId] = null; }
+    document.getElementById(`basket-nutri-${panelId}`).classList.add('hidden');
+  } else {
+    scheduleBasketNutriUpdate(panelId);
+  }
 }
 
 function updateBasketCount(panelId) {
@@ -1060,54 +1382,94 @@ function renderBasketTags(panelId) {
   const container = document.getElementById(`basket-tags-${panelId}`);
   container.innerHTML = '';
   S.panels[panelId].items.forEach(name => {
-    const tag = document.createElement('span');
-    tag.className = 'basket-tag';
-    const label = document.createTextNode(name);
+    const qty      = S.panels[panelId].quantities[name] || 1;
+    const unitPrice = _price(name);
+    const linePrice = qty * unitPrice;
+
+    const row = document.createElement('div');
+    row.className = 'basket-item-row';
+
     const x = document.createElement('span');
-    x.className = 'basket-tag-x';
+    x.className   = 'basket-tag-x';
     x.textContent = '✕';
+    x.title       = 'Remove';
     x.addEventListener('click', e => { e.stopPropagation(); removeBasketTag(panelId, name); });
-    tag.appendChild(label);
-    tag.appendChild(x);
-    container.appendChild(tag);
+
+    const nameEl = document.createElement('span');
+    nameEl.className   = 'basket-item-name';
+    nameEl.textContent = name;
+    nameEl.title       = name;
+
+    const minus = document.createElement('button');
+    minus.className   = 'basket-qty-btn';
+    minus.textContent = '−';
+    minus.title       = 'Decrease quantity';
+    minus.addEventListener('click', e => { e.stopPropagation(); changeQty(panelId, name, -1); });
+
+    const qtyVal = document.createElement('span');
+    qtyVal.className   = 'basket-qty-val';
+    const sg = S.panels[panelId].serving_sizes[name];
+    qtyVal.textContent = sg ? `${qty} unit (≈${sg}g)` : `${qty}`;
+
+    const plus = document.createElement('button');
+    plus.className   = 'basket-qty-btn';
+    plus.textContent = '+';
+    plus.title       = 'Increase quantity';
+    plus.addEventListener('click', e => { e.stopPropagation(); changeQty(panelId, name, +1); });
+
+    const priceEl = document.createElement('span');
+    priceEl.className   = 'basket-item-price';
+    priceEl.textContent = unitPrice > 0 ? `€${linePrice.toFixed(2)}` : '—';
+
+    row.appendChild(x);
+    row.appendChild(nameEl);
+    row.appendChild(minus);
+    row.appendChild(qtyVal);
+    row.appendChild(plus);
+    row.appendChild(priceEl);
+    container.appendChild(row);
   });
+  updateBasketTotal(panelId);
 }
 
 // ── Session load ───────────────────────────────────────────────────────────────
 function loadSession() {
-  const uid = document.getElementById('user-sel').value;
-  const k   = parseInt(document.getElementById('k-in').value, 10);
+  const uid        = document.getElementById('user-sel').value;
+  const activeKBtn = document.querySelector('#k-toggle .k-btn.active');
+  const k          = activeKBtn ? parseInt(activeKBtn.dataset.k, 10) : DEFAULT_K;
 
   if (!uid) { status('Please select a user first.'); return; }
 
   S.user_id = uid;
-  S.k       = (k > 0) ? k : 5;
-  S.chat.history = [];
-
+  S.k       = (k > 0) ? k : DEFAULT_K;
   for (const p of ['a', 'b']) {
-    S.panels[p].recs         = [];
-    S.panels[p].ratings      = {};
-    S.panels[p].items        = [];
-    S.panels[p].latency_ms   = null;
-    S.panels[p].history_mode = 'cold_start';
-    document.querySelector(`#panel-${p} .history-sel`).value = 'cold_start';
-
+    S.panels[p].recs          = [];
+    S.panels[p].ratings       = {};
+    S.panels[p].items         = [];
+    S.panels[p].quantities    = {};
+    S.panels[p].serving_sizes = {};
+    S.panels[p].latency_ms        = null;
+    S.panels[p].diversity         = null;
+    S.panels[p].novelty           = null;
+    S.panels[p].constraint_respect = null;
     document.getElementById(`recs-${p}`).innerHTML =
       '<div class="rec-empty">Click <strong>Get Recommendations</strong> to load</div>';
+    document.getElementById(`diversity-${p}`).innerHTML = '';
     document.getElementById(`lat-${p}`).textContent = '';
     document.getElementById(`warn-${p}`).classList.add('hidden');
     document.getElementById(`refetch-${p}`).classList.add('hidden');
     renderBasketTags(p);
     updateBasketCount(p);
+    if (_basketNutriTimers[p]) { clearTimeout(_basketNutriTimers[p]); _basketNutriTimers[p] = null; }
+    document.getElementById(`basket-nutri-${p}`).classList.add('hidden');
     const search = document.getElementById(`basket-search-${p}`);
     search.value    = '';
     search.disabled = false;  // basket search always active when a user is loaded
 
-    // Enable all selectors; onGoalChange will re-disable as appropriate
+    // Enable selectors; updateModeSelector will constrain CF cold_start option
     document.querySelector(`#panel-${p} .method-sel`).disabled = false;
     document.querySelector(`#panel-${p} .goal-sel`).disabled   = false;
     document.querySelector(`#panel-${p} .rec-btn`).disabled    = false;
-    // Apply goal-driven constraints (shows picker, history sub-sel, description, etc.)
     onGoalChange(p);
   }
 
@@ -1115,13 +1477,7 @@ function loadSession() {
   updateBadge('b');
   updateScoreBar();
 
-  document.getElementById('chat-uid').textContent = uid;
   document.getElementById('export-btn').disabled  = false;
-
-  if (S.llm_available) {
-    document.getElementById('chat-input').disabled = false;
-    document.getElementById('chat-send').disabled  = false;
-  }
 
   document.getElementById('basket-creator-btn').disabled = false;
   status(`User: ${uid}  ·  K = ${S.k}`);
@@ -1136,10 +1492,17 @@ const PROFILE_FIELDS = [
   { key: 'main_goal',          icon: '🎯', label: 'Goal'      },
   { key: 'taste_profile',      icon: '👅', label: 'Taste'     },
   { key: 'liked_foods',        icon: '❤️', label: 'Likes'     },
-  { key: 'disliked_foods',     icon: '✗',  label: 'Dislikes'  },
-  { key: 'allergies',          icon: '⚠️', label: 'Allergies' },
   { key: 'activity_level',     icon: '🏃', label: 'Activity'  },
   { key: 'medical_conditions', icon: '🏥', label: 'Medical'   },
+];
+
+const CONSTRAINT_FIELDS = [
+  { key: 'allergies',             label: 'Allergies',             type: 'hard' },
+  { key: 'intolerances',          label: 'Intolerances',          type: 'hard' },
+  { key: 'strict_exclusions',     label: 'Strict exclusions',     type: 'hard' },
+  { key: 'diet_type',             label: 'Diet type',             type: 'semi' },
+  { key: 'religious_constraints', label: 'Religious constraints', type: 'semi' },
+  { key: 'disliked_foods',        label: 'Soft dislikes',         type: 'soft' },
 ];
 
 async function loadUserProfile(userId) {
@@ -1147,7 +1510,10 @@ async function loadUserProfile(userId) {
 
   if (!userId) {
     card.style.opacity = '0';
-    setTimeout(() => { card.style.display = 'none'; }, 260);
+    setTimeout(() => {
+      card.style.display = 'none';
+      document.getElementById('pc-constraints').classList.add('hidden');
+    }, PROFILE_CARD_FADE_MS);
     return;
   }
 
@@ -1167,6 +1533,15 @@ async function loadUserProfile(userId) {
       dietEl.classList.add('hidden');
     }
 
+    const histEl = document.getElementById('pc-history');
+    if (data.has_history) {
+      histEl.textContent = `🛒 Purchase history: ${data.history_transactions} transactions  (${data.history_items} items)`;
+      histEl.classList.remove('cold-start');
+    } else {
+      histEl.textContent = '🛒 No purchase history — cold start mode';
+      histEl.classList.add('cold-start');
+    }
+
     const fieldsEl = document.getElementById('pc-fields');
     fieldsEl.innerHTML = '';
     PROFILE_FIELDS.forEach(({ key, icon, label }) => {
@@ -1178,6 +1553,24 @@ async function loadUserProfile(userId) {
         `<span class="pc-field-val">${esc(data[key])}</span>`;
       fieldsEl.appendChild(div);
     });
+
+    const constraintsEl = document.getElementById('pc-constraints');
+    const active = CONSTRAINT_FIELDS.filter(({ key }) => data[key]);
+    if (active.length === 0) {
+      constraintsEl.innerHTML = '<span class="pc-constraint-none">✓ No dietary constraints</span>';
+    } else {
+      let html = '<div class="pc-constraint-hdr">⚠️ Dietary Constraints</div>';
+      active.forEach(({ key, label, type }) => {
+        const icon = type === 'hard' ? '⚠️' : type === 'semi' ? '🔒' : '~';
+        html +=
+          `<div class="pc-constraint-row">` +
+            `<span class="pc-constraint-lbl">${icon} ${label}:</span>` +
+            `<span class="pc-constraint-val ${type}">${esc(data[key])}</span>` +
+          `</div>`;
+      });
+      constraintsEl.innerHTML = html;
+    }
+    constraintsEl.classList.remove('hidden');
 
     card.style.display = 'flex';
     requestAnimationFrame(() => requestAnimationFrame(() => { card.style.opacity = '1'; }));
@@ -1194,90 +1587,35 @@ function onMethodChange(panelId) {
 }
 
 function updateModeSelector(panelId) {
-  const goal       = S.panels[panelId].goal;
-  const method     = document.querySelector(`#panel-${panelId} .method-sel`).value;
-  const historySel = document.querySelector(`#panel-${panelId} .history-sel`);
-  const cfLabel    = document.getElementById(`cf-mode-label-${panelId}`);
-
-  if (goal !== 'might_like') {
-    cfLabel.classList.add('hidden');
-    return;
-  }
+  const method  = document.querySelector(`#panel-${panelId} .method-sel`).value;
+  const goalSel = document.querySelector(`#panel-${panelId} .goal-sel`);
+  const coldOpt = goalSel ? goalSel.querySelector('option[value="cold_start"]') : null;
 
   if (method === 'collaborative_filtering') {
-    historySel.classList.add('hidden');
-    historySel.disabled = true;
-    cfLabel.classList.remove('hidden');
-    S.panels[panelId].history_mode = 'with_history';
+    // CF does not support cold_start — disable that option and force with_history
+    if (coldOpt) { coldOpt.disabled = true; coldOpt.title = 'CF requires purchase history'; }
+    if (goalSel && goalSel.value === 'cold_start') {
+      goalSel.value = 'with_history';
+      S.panels[panelId].goal = 'with_history';
+    }
   } else {
-    cfLabel.classList.add('hidden');
-    historySel.classList.remove('hidden');
-    historySel.disabled = (S.user_id === null);
+    if (coldOpt) { coldOpt.disabled = false; coldOpt.title = ''; }
   }
 }
 
 function onGoalChange(panelId) {
   const goal = document.querySelector(`#panel-${panelId} .goal-sel`).value;
   S.panels[panelId].goal = goal;
-  // Basket items are preserved across goal changes; only cleared on loadSession
-
-  const methodSel  = document.querySelector(`#panel-${panelId} .method-sel`);
-  const historySel = document.querySelector(`#panel-${panelId} .history-sel`);
-
-  // Reset history sub-selector whenever goal changes
-  S.panels[panelId].history_mode = 'cold_start';
-  historySel.value = 'cold_start';
-
-  if (goal === 'nutritional') {
-    historySel.classList.add('hidden');
-    historySel.disabled = true;
-    methodSel.disabled  = (S.user_id === null);
-  } else if (goal === 'basket') {
-    historySel.classList.add('hidden');
-    historySel.disabled = true;
-    methodSel.disabled  = (S.user_id === null);
-  } else {  // might_like
-    historySel.classList.remove('hidden');
-    historySel.disabled = (S.user_id === null);
-    methodSel.disabled  = (S.user_id === null);
-  }
-
   document.getElementById(`mode-desc-${panelId}`).textContent = GOAL_DESC[goal] || '';
   updateModeSelector(panelId);
   updateBadge(panelId);
 }
 
-const HISTORY_DESC = {
-  cold_start:   'No history — recommends based on your profile only',
-  with_history: 'Using purchase history from the data file (purchase_history_generated.xlsx)',
-};
-
-function onHistoryChange(panelId) {
-  const hm = document.querySelector(`#panel-${panelId} .history-sel`).value;
-  S.panels[panelId].history_mode = hm;
-  // History mode never uses session items — history comes from the file
-  S.panels[panelId].items = [];
-  document.getElementById(`mode-desc-${panelId}`).textContent = HISTORY_DESC[hm] || '';
-}
 
 function updateBadge(panelId) {
   const badge = document.getElementById(`badge-${panelId}`);
-  const g = S.panels[panelId].goal;
-  const m = document.querySelector(`#panel-${panelId} .method-sel`).value || S.panels[panelId].method;
-
-  if (g === 'nutritional') {
-    badge.textContent = 'Nutritional';
-    badge.className   = 'mbadge nutritional';
-  } else {
-    const labels = {
-      content_based:           'Content-Based',
-      collaborative_filtering: 'Collab. Filtering',
-      llm:                     'LLM',
-      phase2:                  'Phase2',
-    };
-    badge.textContent = labels[m] || '';
-    badge.className   = `mbadge ${m}`;
-  }
+  badge.textContent = 'Personalised';
+  badge.className   = 'mbadge personalised';
 }
 
 // ── Get recommendations ────────────────────────────────────────────────────────
@@ -1293,25 +1631,12 @@ async function getRecs(panelId) {
     if (!ok) return;
   }
 
-  p.method       = document.querySelector(`#panel-${panelId} .method-sel`).value;
-  p.goal         = document.querySelector(`#panel-${panelId} .goal-sel`).value;
-  p.history_mode = document.querySelector(`#panel-${panelId} .history-sel`).value;
+  p.method = document.querySelector(`#panel-${panelId} .method-sel`).value;
+  p.goal   = document.querySelector(`#panel-${panelId} .goal-sel`).value;
 
-  // Map goal → API method + mode
-  let apiMethod, apiMode;
-  if (p.goal === 'nutritional') {
-    apiMethod = p.method;
-    apiMode   = 'nutritional';
-    p.items   = [];
-  } else if (p.goal === 'basket') {
-    apiMethod = p.method;
-    apiMode   = 'basket';
-  } else {  // might_like — history always comes from the Excel file, never session items
-    apiMethod = p.method;
-    // CF always uses purchase history; honour stored mode for other methods
-    apiMode   = (p.method === 'collaborative_filtering') ? 'with_history' : p.history_mode;
-    p.items   = [];
-  }
+  // Map goal → API mode
+  let apiMethod = p.method;
+  let apiMode = (p.method === 'collaborative_filtering') ? 'with_history' : p.goal;
 
   p.recs    = [];
   p.ratings = {};
@@ -1331,17 +1656,28 @@ async function getRecs(panelId) {
     const res  = await fetch('/recommend', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: S.user_id, method: apiMethod, mode: apiMode, k: S.k, items: p.items })
+      body: JSON.stringify({
+        user_id: S.user_id, method: apiMethod, mode: apiMode, k: S.k,
+        basket_items: p.items,
+        target_days: DEFAULT_TARGET_DAYS,
+      })
     });
     const data = await res.json();
 
     if (data.error) { showError(panelId, data.error); return; }
 
-    p.recs       = data.recommendations || [];
-    p.latency_ms = data.latency_ms;
+    p.recs                 = data.recommendations || [];
+    p.latency_ms           = data.latency_ms;
+    p.diversity           = data.diversity || null;
+    p.novelty             = data.novelty || null;
+    p.constraint_respect  = data.constraint_respect || null;
+    p.nutritional_range   = data.nutritional_range   || null;
+    p.incremental_range   = data.incremental_range   || null;
 
     document.getElementById(`lat-${panelId}`).textContent = `${data.latency_ms} ms`;
     renderRecs(panelId, p.recs);
+    renderMetrics(panelId, p.diversity, p.novelty, p.constraint_respect, p.latency_ms, p.nutritional_range, p.incremental_range);
+    showCoverageBanner(panelId, data.basket_coverage_state || 'no basket');
     updateBadge(panelId);
 
   } catch (e) {
@@ -1355,6 +1691,24 @@ async function getRecs(panelId) {
 function showError(panelId, msg) {
   document.getElementById(`recs-${panelId}`).innerHTML =
     `<div style="padding:16px;color:#c62828;font-size:.85rem;">Error: ${esc(msg)}</div>`;
+  document.getElementById(`diversity-${panelId}`).innerHTML = '';
+}
+
+function showCoverageBanner(panelId, coverageState) {
+  const el = document.getElementById(`coverage-banner-${panelId}`);
+  if (!el) return;
+  el.className = 'coverage-banner hidden';
+  el.textContent = '';
+  if (coverageState === 'low') {
+    el.classList.remove('hidden');
+    el.classList.add('low');
+    el.textContent = '⚠ Recommending items to fill nutritional gaps in your basket';
+  } else if (coverageState === 'high') {
+    el.classList.remove('hidden');
+    el.classList.add('high');
+    el.textContent = '✓ Basket nutrition is covered — showing taste-based picks';
+  }
+  // 'medium' and 'no basket' → banner stays hidden
 }
 
 // ── Render recs ────────────────────────────────────────────────────────────────
@@ -1375,10 +1729,58 @@ function renderRecs(panelId, recs) {
     const rsn     = rec.reason ? `<div class="rec-reason">${esc(rec.reason)}</div>` : '';
 
     const method = S.panels[panelId].method;
+    const goal   = S.panels[panelId].goal;
     const fmt    = v => (typeof v === 'number' ? v.toFixed(2) : '—');
     const breakdown = (method === 'phase2' && rec.s_struct != null)
       ? `<div class="score-breakdown">struct: ${fmt(rec.s_struct)} | text: ${fmt(rec.s_text)} | nutrition: ${fmt(rec.s_nutrition)}</div>`
       : '';
+    const pct = v => (typeof v === 'number' ? Math.round(v * 100) : 0);
+    const basketAdj = (goal === 'personalised' && rec.basket_adjusted)
+      ? `<span class="wpill wpill-basket">🧺 basket-adjusted</span>`
+      : '';
+    const weightPills = (goal === 'personalised' && rec.taste_weight != null)
+      ? `<div class="weight-pills">` +
+          `<span class="wpill wpill-taste">Taste ${pct(rec.taste_weight)}%</span>` +
+          `<span class="wpill wpill-nutr">Nutrition ${pct(rec.nutrition_weight)}%</span>` +
+          `<span class="wpill wpill-env">Environment ${pct(rec.env_weight)}%</span>` +
+          basketAdj +
+        `</div>`
+      : '';
+
+    const _pe  = _PRODUCT_ID_MAP[rawName];
+    const _pps = _pe ? _pe.price_per_serving : 0;
+    const _pkg = _pe ? _pe.price_per_kg      : 0;
+    const priceHtml = (_pps > 0 || _pkg > 0)
+      ? `<div class="rec-price-info">€${_pps.toFixed(2)}/serving <span class="rec-price-kg">(€${_pkg.toFixed(2)}/kg)</span></div>`
+      : '';
+
+    // Two-tier nutrient badges (great ≥50%, good 20-50%)
+    let nutriBadgesHtml = '';
+    {
+      const _tiers  = rec.nutrient_tiers;
+      const _gapNut = (rec.gap_fill && rec.gap_nutrient) ? rec.gap_nutrient : null;
+      if (_tiers && (_tiers.great.length > 0 || _tiers.good.length > 0)) {
+        const _pn = _tiers.per_nutrient || {};
+        const makeBadge = (nutrient, tier) => {
+          const rawPct = Math.round((_pn[nutrient] || 0) * 100);
+          const pct    = Math.min(999, rawPct);
+          const cls    = nutrient.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+          const isGap  = _gapNut === nutrient;
+          const prefix = tier === 'great' ? '★' : '○';
+          const suffix = isGap ? '&thinsp;↑' : '';
+          const label  = tier === 'great' ? 'Great source' : 'Good source';
+          const tip    = `${label} of ${nutrient} — provides ${pct}% of your daily fruit & veg target per serving`;
+          return `<span class="nutri-badge ${tier} ${cls}" title="${esc(tip)}">${prefix}&thinsp;${esc(nutrient)}${suffix}</span>`;
+        };
+        const greatH = (_tiers.great || []).map(n => makeBadge(n, 'great')).join('');
+        const goodH  = (_tiers.good  || []).map(n => makeBadge(n, 'good')).join('');
+        nutriBadgesHtml = `<div class="nutri-badges">${greatH}${goodH}</div>`;
+      } else if (_gapNut) {
+        // Gap item whose nutrient didn't reach 20% — minimal teal badge
+        const tip = `Gap-filling pick: your basket was low on ${_gapNut}.`;
+        nutriBadgesHtml = `<div class="nutri-badges"><span class="gap-badge" title="${esc(tip)}">${esc(_gapNut)}&thinsp;↑</span></div>`;
+      }
+    }
 
     const div = document.createElement('div');
     div.className = 'rec-item';
@@ -1386,7 +1788,10 @@ function renderRecs(panelId, recs) {
       <span class="rec-rank">#${rank}</span>
       <div class="rec-info">
         <div class="rec-name">${name}${pid}</div>
+        ${nutriBadgesHtml}
+        ${priceHtml}
         ${rsn}
+        ${weightPills}
         ${breakdown}
       </div>
     `;
@@ -1409,6 +1814,201 @@ function renderRecs(panelId, recs) {
     div.appendChild(buildStars(panelId, rank));
     container.appendChild(div);
   });
+}
+
+// ── Metrics row (Diversity · Novelty · Constraint Safety) ─────────────────────
+function renderMetrics(panelId, diversity, novelty, constraintRespect, latencyMs, nutritionalRange, incrementalRange) {
+  const el = document.getElementById(`diversity-${panelId}`);
+  if (!el) return;
+
+  function _bar(pct, fill) {
+    return `<div class="metric-bar-wrap"><div class="metric-bar-fill" style="width:${pct}%;background:${fill};"></div></div>`;
+  }
+  function _badge(label, bg, color) {
+    return `<span class="metric-badge" style="background:${bg};color:${color};">${label}</span>`;
+  }
+  const GREY = { fill: '#bdbdbd', bg: '#eeeeee', color: '#757575' };
+  const GREEN = { fill: '#43a047', bg: '#e8f5e9', color: '#2e7d32' };
+  const ORANGE = { fill: '#fb8c00', bg: '#fff3e0', color: '#e65100' };
+  const RED    = { fill: '#e53935', bg: '#ffebee', color: '#c62828' };
+
+  // Read current k from the toggle (shared across panels)
+  const activeKBtn = document.querySelector('#k-toggle .k-btn.active');
+  const kVal = activeKBtn ? parseInt(activeKBtn.dataset.k, 10) : DEFAULT_K;
+
+  // ── Diversity card ──
+  const DIV_TOOLTIP =
+    'Measures how varied the recommended products are.\n' +
+    'Low: similar products (e.g. all apples).\n' +
+    'Moderate: same category (e.g. all citrus).\n' +
+    'Good: different product families.\n' +
+    'Excellent: maximally varied across all categories.';
+  let divCard;
+  if (!diversity) {
+    divCard =
+      `<div class="metric-card" title="${DIV_TOOLTIP}">` +
+        `<div class="metric-card-header">Recommendation Diversity</div>` +
+        `<div class="metric-value" style="color:#757575;">N/A</div>` +
+        _bar(0, GREY.fill) +
+        _badge('unavailable', GREY.bg, GREY.color) +
+      `</div>`;
+  } else {
+    const sc  = diversity.diversity_score;
+    const pct = Math.min(100, Math.round((sc / DIV_MAX) * 100));
+    const { excellent: tExcellent, good: tGood, moderate: tModerate } =
+      DIVERSITY_THRESHOLDS[kVal] || DIVERSITY_THRESHOLDS[5];
+    let theme, label;
+    if      (sc > tExcellent) { theme = GREEN;  label = 'Excellent'; }
+    else if (sc > tGood)      { theme = GREEN;  label = 'Good'; }
+    else if (sc > tModerate)  { theme = ORANGE; label = 'Moderate'; }
+    else                      { theme = RED;    label = 'Low'; }
+    const pair = diversity.most_similar_pair;
+    const pairHtml = (pair && pair.length === 2)
+      ? `<div class="metric-pair">${esc(pair[0])} &#8596; ${esc(pair[1])}</div>`
+      : '';
+    divCard =
+      `<div class="metric-card" title="${DIV_TOOLTIP}">` +
+        `<div class="metric-card-header">Recommendation Diversity</div>` +
+        `<div class="metric-value" style="color:${theme.color};">${sc.toFixed(2)}&nbsp;&nbsp;${label}</div>` +
+        _bar(pct, theme.fill) +
+        pairHtml +
+      `</div>`;
+  }
+
+  // ── Novelty card ──
+  const NOV_TOOLTIP =
+    'Measures how rarely the recommended products are purchased across all users.\n' +
+    'Low: popular staples bought by most users.\n' +
+    'Moderate: commonly purchased products.\n' +
+    'Good: niche products bought by few users.\n' +
+    'High: rare or never-before-bought products.';
+  let novCard;
+  if (!novelty) {
+    novCard =
+      `<div class="metric-card" title="${NOV_TOOLTIP}">` +
+        `<div class="metric-card-header">Novelty</div>` +
+        `<div class="metric-value" style="color:#757575;">N/A</div>` +
+        _bar(0, GREY.fill) +
+        _badge('N/A', GREY.bg, GREY.color) +
+      `</div>`;
+  } else {
+    const bits = novelty.mean;
+    const pct  = Math.min(100, Math.round((bits / MAX_BITS) * 100));
+    let theme, label;
+    if      (bits > NOVELTY_HIGH) { theme = GREEN;  label = 'High'; }
+    else if (bits > NOVELTY_GOOD) { theme = GREEN;  label = 'Good'; }
+    else if (bits > NOVELTY_LOW)  { theme = ORANGE; label = 'Moderate'; }
+    else                          { theme = RED;    label = 'Low'; }
+    novCard =
+      `<div class="metric-card" title="${NOV_TOOLTIP}">` +
+        `<div class="metric-card-header">Novelty</div>` +
+        `<div class="metric-value" style="color:${theme.color};">${bits.toFixed(2)} bits&nbsp;&nbsp;${label}</div>` +
+        _bar(pct, theme.fill) +
+      `</div>`;
+  }
+
+  // ── Constraint safety card ──
+  const CON_TOOLTIP =
+    'Fraction of recommendations respecting the user\'s dietary constraints. 100% means no violations.';
+  let conCard;
+  if (!constraintRespect) {
+    conCard =
+      `<div class="metric-card" title="${CON_TOOLTIP}">` +
+        `<div class="metric-card-header">Constraint Respect</div>` +
+        `<div class="metric-value" style="color:#757575;">N/A</div>` +
+        _bar(0, GREY.fill) +
+        _badge('N/A', GREY.bg, GREY.color) +
+      `</div>`;
+  } else {
+    const pct      = Math.round(constraintRespect.score * 100);
+    const perfect  = constraintRespect.n_violations === 0;
+    const theme    = perfect ? GREEN : RED;
+    const viol     = constraintRespect.n_violations;
+    const label    = perfect ? 'safe' : `${viol} violation${viol > 1 ? 's' : ''}`;
+    conCard =
+      `<div class="metric-card" title="${CON_TOOLTIP}">` +
+        `<div class="metric-card-header">Constraint Respect</div>` +
+        `<div class="metric-value" style="color:${theme.color};">${pct}%</div>` +
+        _bar(pct, theme.fill) +
+        _badge(label, theme.bg, theme.color) +
+      `</div>`;
+  }
+
+  // ── Latency card ──
+  const LAT_TOOLTIP =
+    'Time to generate recommendations in milliseconds.\n' +
+    'Content-based and CF are fastest (<200ms).\n' +
+    'Phase 2 is moderate (200-500ms).\n' +
+    'LLM is slowest (>5000ms).';
+  const latHtml = latencyMs != null
+    ? `<div class="metrics-latency" title="${LAT_TOOLTIP}">Latency: ${Math.round(latencyMs)}ms</div>`
+    : '';
+
+  // ── Nutritional Range card ──
+  const NUT_TOOLTIP = 'Number of key nutrients (Vitamin C, Beta-carotene, Folate, Potassium, Fiber) represented by at least one recommendation. A product represents a nutrient if one serving provides ≥20% of your daily fruit & vegetable target for that nutrient.';
+  const ALL_NUTRIENTS = ['Vitamin C', 'Beta-carotene', 'Folate', 'Potassium', 'Fiber'];
+  let nutCard;
+  if (!nutritionalRange || nutritionalRange.score == null) {
+    nutCard =
+      `<div class="metric-card" title="${NUT_TOOLTIP}">` +
+        `<div class="metric-card-header">Nutritional Range</div>` +
+        `<div class="metric-value" style="color:#757575;">N/A</div>` +
+        _bar(0, GREY.fill) +
+        _badge('N/A', GREY.bg, GREY.color) +
+      `</div>`;
+  } else {
+    const score   = nutritionalRange.score;
+    const covered = new Set(nutritionalRange.covered || []);
+    const pct     = Math.round((score / NUT_RANGE_MAX) * 100);
+    let theme, label;
+    if      (score === NUT_RANGE_MAX)      { theme = GREEN;  label = 'Complete'; }
+    else if (score === NUT_RANGE_GOOD_MIN) { theme = GREEN;  label = 'Good'; }
+    else if (score >= NUT_RANGE_MODERATE_MIN) { theme = ORANGE; label = 'Moderate'; }
+    else                                   { theme = RED;    label = 'Low'; }
+
+    let badgeHtml = '';
+    if (incrementalRange && incrementalRange.basket_score != null) {
+      // With basket: covered/adds/missing already contain display names
+      const bCov    = new Set(incrementalRange.basket_covered || []);
+      const rAdds   = new Set(incrementalRange.rec_adds || []);
+      const missing = new Set(incrementalRange.still_missing || []);
+      const combined = incrementalRange.combined_score;
+      const lines = [];
+      const bNames  = [...bCov].join(', ') || '—';
+      const aNames  = [...rAdds].join(', ') || '—';
+      const mNames  = [...missing].join(', ') || '—';
+      lines.push(`<div class="metric-pair" style="font-size:0.72em;margin-top:4px;">` +
+        `<span style="color:#4CAF50;">Basket: ${bNames}</span></div>`);
+      if ([...rAdds].length)
+        lines.push(`<div class="metric-pair" style="font-size:0.72em;">` +
+          `<span style="color:#2196F3;">Adds: ${aNames}</span></div>`);
+      if ([...missing].length)
+        lines.push(`<div class="metric-pair" style="font-size:0.72em;">` +
+          `<span style="color:#9E9E9E;">Missing: ${mNames}</span></div>`);
+      badgeHtml = lines.join('') +
+        `<div class="metric-pair" style="font-size:0.75em;margin-top:2px;">Combined: ${combined}/${NUT_RANGE_MAX}</div>`;
+    } else {
+      // Without basket: per-nutrient badges using display names directly
+      const bParts = ALL_NUTRIENTS.map(n => {
+        if (covered.has(n))
+          return `<span style="background:#c8e6c9;color:#2e7d32;border-radius:4px;padding:1px 5px;font-size:0.70em;margin:1px;">${n} &#10003;</span>`;
+        return `<span style="background:#eeeeee;color:#757575;border-radius:4px;padding:1px 5px;font-size:0.70em;margin:1px;">${n} &#10007;</span>`;
+      });
+      badgeHtml = `<div style="margin-top:4px;line-height:1.8;">${bParts.join('')}</div>`;
+    }
+
+    nutCard =
+      `<div class="metric-card" title="${NUT_TOOLTIP}">` +
+        `<div class="metric-card-header">Nutritional Range</div>` +
+        `<div class="metric-value" style="color:${theme.color};font-weight:${score===NUT_RANGE_MAX?'bold':'normal'};">${score}/${NUT_RANGE_MAX} ${label}</div>` +
+        _bar(pct, theme.fill) +
+        badgeHtml +
+      `</div>`;
+  }
+
+  el.innerHTML =
+    `<div class="metrics-row">${divCard}${novCard}${conCard}${nutCard}</div>` +
+    latHtml;
 }
 
 // ── Star widget ────────────────────────────────────────────────────────────────
@@ -1467,105 +2067,6 @@ function avgRating(panelId) {
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
 }
 
-// ── Chat sidebar ───────────────────────────────────────────────────────────────
-function toggleSidebar() {
-  S.chat.open = !S.chat.open;
-  document.getElementById('chat-sidebar').classList.toggle('open', S.chat.open);
-  document.getElementById('chat-toggle').classList.toggle('active', S.chat.open);
-}
-
-async function sendChat() {
-  if (!S.user_id) return;
-
-  const inp = document.getElementById('chat-input');
-  const msg = inp.value.trim();
-  if (!msg) return;
-
-  inp.value = '';
-  addBubble('user', msg, null);
-  S.chat.history.push({ role: 'user', content: msg });
-
-  const loadEl = document.createElement('div');
-  loadEl.className = 'bubble assistant';
-  loadEl.innerHTML = '<span style="color:#aaa;letter-spacing:2px">•••</span>';
-  document.getElementById('chat-msgs').appendChild(loadEl);
-  scrollChat();
-
-  try {
-    const res  = await fetch('/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: S.user_id, message: msg, history: S.chat.history })
-    });
-    const data = await res.json();
-    document.getElementById('chat-msgs').removeChild(loadEl);
-
-    if (data.error) { addBubble('assistant', `Error: ${data.error}`, null); return; }
-
-    renderChatRecs(data.reply || [], data.latency_ms);
-    S.chat.history.push({
-      role: 'assistant',
-      content: (data.reply || []).map(r => `${r.product_name}: ${r.reason}`).join('\n')
-    });
-
-  } catch (e) {
-    document.getElementById('chat-msgs').removeChild(loadEl);
-    addBubble('assistant', `Network error: ${e.message}`, null);
-  }
-}
-
-function addBubble(role, text, latency) {
-  const msgs = document.getElementById('chat-msgs');
-  const b = document.createElement('div');
-  b.className = `bubble ${role}`;
-  b.textContent = text;
-  msgs.appendChild(b);
-  if (latency != null) {
-    const lat = document.createElement('div');
-    lat.className = 'chat-lat';
-    lat.textContent = `${latency} ms`;
-    msgs.appendChild(lat);
-  }
-  scrollChat();
-}
-
-function renderChatRecs(recs, latency) {
-  const msgs = document.getElementById('chat-msgs');
-  const wrap = document.createElement('div');
-  wrap.className = 'bubble assistant';
-
-  if (!recs.length) {
-    wrap.textContent = 'No matching products found.';
-  } else {
-    const hdr = document.createElement('div');
-    hdr.style.cssText = 'font-weight:600;margin-bottom:4px;font-size:.83rem;';
-    hdr.textContent   = 'Here are some suggestions:';
-    wrap.appendChild(hdr);
-
-    recs.forEach(r => {
-      const card = document.createElement('div');
-      card.className = 'chat-rec';
-      card.innerHTML = `<div class="chat-rec-name">${esc(r.product_name || '?')}</div>` +
-        (r.reason ? `<div class="chat-rec-reason">${esc(r.reason)}</div>` : '');
-      wrap.appendChild(card);
-    });
-  }
-
-  msgs.appendChild(wrap);
-  if (latency != null) {
-    const lat = document.createElement('div');
-    lat.className = 'chat-lat';
-    lat.textContent = `${latency} ms`;
-    msgs.appendChild(lat);
-  }
-  scrollChat();
-}
-
-function scrollChat() {
-  const m = document.getElementById('chat-msgs');
-  m.scrollTop = m.scrollHeight;
-}
-
 // ── Export ─────────────────────────────────────────────────────────────────────
 async function exportSession() {
   const payload = {
@@ -1574,21 +2075,22 @@ async function exportSession() {
     k: S.k,
     panels: {
       a: {
-        method: S.panels.a.method, goal: S.panels.a.goal, items: S.panels.a.items,
+        method: S.panels.a.method, goal: S.panels.a.goal,
+        items: S.panels.a.items, quantities: S.panels.a.quantities,
         recommendations: S.panels.a.recs,
         ratings: S.panels.a.ratings,
         avg_rating: avgRating('a'),
         latency_ms: S.panels.a.latency_ms
       },
       b: {
-        method: S.panels.b.method, goal: S.panels.b.goal, items: S.panels.b.items,
+        method: S.panels.b.method, goal: S.panels.b.goal,
+        items: S.panels.b.items, quantities: S.panels.b.quantities,
         recommendations: S.panels.b.recs,
         ratings: S.panels.b.ratings,
         avg_rating: avgRating('b'),
         latency_ms: S.panels.b.latency_ms
       }
-    },
-    chat_history: S.chat.history
+    }
   };
 
   try {
@@ -1612,30 +2114,14 @@ function toggleBasketCreator() {
 async function generateBasket() {
   if (!S.user_id) return;
 
-  const minPrice  = parseFloat(document.getElementById('bc-min-price').value);
-  const maxPrice  = parseFloat(document.getElementById('bc-max-price').value);
-  const errEl     = document.getElementById('bc-price-error');
-
-  // Inline validation
-  if (!minPrice || minPrice <= 0 || !maxPrice || maxPrice <= 0) {
-    errEl.textContent = 'Both prices must be > 0.';
-    errEl.classList.remove('hidden');
-    return;
-  }
-  if (minPrice >= maxPrice) {
-    errEl.textContent = 'Min must be less than Max.';
-    errEl.classList.remove('hidden');
-    return;
-  }
-  errEl.classList.add('hidden');
-
-  const spinner = document.getElementById('bc-spinner');
-  const btn     = document.getElementById('bc-generate-btn');
-  const results = document.getElementById('bc-results');
-  const lat     = document.getElementById('bc-lat');
+  const targetDays = parseFloat(document.getElementById('bc-target-days').value);
+  const spinner    = document.getElementById('bc-spinner');
+  const btn        = document.getElementById('bc-generate-btn');
+  const results    = document.getElementById('bc-results');
+  const lat        = document.getElementById('bc-lat');
 
   spinner.classList.remove('hidden');
-  btn.disabled    = true;
+  btn.disabled      = true;
   results.innerHTML = '';
   lat.textContent   = '';
 
@@ -1644,17 +2130,17 @@ async function generateBasket() {
     const res  = await fetch('/create_basket', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: S.user_id, min_price: minPrice, max_price: maxPrice, method: bcMethod })
+      body: JSON.stringify({ user_id: S.user_id, target_days: targetDays, method: bcMethod })
     });
     const data = await res.json();
 
-    if (data.latency_ms != null) lat.textContent = `${data.latency_ms} ms`;
+    if (data.latency_ms != null) lat.textContent = `${Math.round(data.latency_ms)} ms`;
 
     if (data.error) {
       results.innerHTML = `<div style="color:#c62828;font-size:.85rem;padding:8px 0;">Error: ${esc(data.error)}</div>`;
       return;
     }
-    renderBasketCreatorResults(data, minPrice, maxPrice);
+    renderBasketCreatorResults(data, targetDays);
   } catch (e) {
     results.innerHTML = `<div style="color:#c62828;font-size:.85rem;padding:8px 0;">Error: ${esc(e.message)}</div>`;
   } finally {
@@ -1663,90 +2149,287 @@ async function generateBasket() {
   }
 }
 
-const _NUTRI_DISPLAY = {
-  energy_kcal_per_100g:     { label: 'Energy',       unit: ' kcal' },
-  proteins_per_100g:        { label: 'Protein',       unit: ' g' },
-  fiber_per_100g:           { label: 'Fiber',         unit: ' g' },
-  sugars_per_100g:          { label: 'Sugar',         unit: ' g' },
-  vitamin_c_mg_per_100g:    { label: 'Vitamin C',     unit: ' mg' },
-  potassium_mg_per_100g:    { label: 'Potassium',     unit: ' mg' },
-  folate_ug_per_100g:       { label: 'Folate',        unit: ' µg' },
-  beta_carotene_ug_per_100g:{ label: 'Beta-carotene', unit: ' µg' },
-  magnesium_mg_per_100g:    { label: 'Magnesium',     unit: ' mg' },
-  iron_mg_per_100g:         { label: 'Iron',          unit: ' mg' },
-};
-
-const _MACRO_KEYS = ['energy_kcal_per_100g','proteins_per_100g','fiber_per_100g','sugars_per_100g'];
-const _MICRO_KEYS = ['vitamin_c_mg_per_100g','potassium_mg_per_100g','folate_ug_per_100g',
-                     'beta_carotene_ug_per_100g','magnesium_mg_per_100g','iron_mg_per_100g'];
-
-function renderBasketCreatorResults(data, minPrice, maxPrice) {
+function renderBasketCreatorResults(data, targetDays) {
   const results  = document.getElementById('bc-results');
   const products = data.products || [];
 
   if (!products.length) {
-    results.innerHTML = '<div class="bc-empty">No products found within budget.</div>';
+    results.innerHTML = '<div class="bc-empty">No products found for the nutritional target.</div>';
     return;
   }
 
   let html = '<div class="bc-results">';
   products.forEach(p => {
-    const qty = p.quantity_description
-      ? ` <span class="bc-product-qty">${esc(p.quantity_description)}</span>`
-      : '';
-    html += `
-      <div class="bc-product-row">
-        <div class="bc-product-info">
-          <span class="bc-product-name">${esc(p.product_name || '?')}</span>${qty}
-        </div>
-        <div class="bc-product-price">€${(p.price || 0).toFixed(2)}</div>
-      </div>`;
+    const qtyText = p.quantity_description ? esc(p.quantity_description) : '';
+    let line = `<span class="bc-product-name">${esc(p.product_name || '?')}</span>`;
+    if (qtyText) line += ` <span style="color:var(--muted);">· ${qtyText}</span>`;
+    html += `<div class="bc-product-row">${line}</div>`;
   });
   html += '</div>';
-
-  const total      = data.total_price || 0;
-  const overBudget = total > maxPrice + 0.005;
-  const underMin   = total < minPrice - 0.005;
-  html += `
-    <div class="bc-footer">
-      <div class="bc-total"><span>Total</span><span>€${total.toFixed(2)}</span></div>
-      <div class="bc-budget">Budget: €${minPrice.toFixed(2)} – €${maxPrice.toFixed(2)} &nbsp;|&nbsp; Used: ${data.budget_used_pct || 0}%</div>
-      ${overBudget ? '<div class="bc-over">⚠ Total exceeds max budget</div>' : ''}
-      ${underMin   ? '<div class="bc-over">⚠ Total is below minimum budget</div>' : ''}
-    </div>`;
 
   if (data.basket_explanation) {
     html += `<div class="bc-explanation">${esc(data.basket_explanation)}</div>`;
   }
 
-  // Nutritional summary
-  const ns = data.nutritional_summary;
-  if (!ns || Object.keys(ns).length === 0) {
-    html += `<div class="bc-nutri-section"><span class="bc-nutri-empty">Nutritional data not available for this basket.</span></div>`;
-  } else {
-    function badge(key) {
-      if (!(key in ns)) return '';
-      const d = _NUTRI_DISPLAY[key] || { label: key, unit: '' };
-      return `<span class="bc-nutri-badge">${esc(d.label)} <span class="bv">${ns[key]}${esc(d.unit)}</span></span>`;
-    }
-    const macroRow = _MACRO_KEYS.map(badge).join('');
-    const microRow = _MICRO_KEYS.map(badge).join('');
-    const hls = (data.nutritional_highlights || []);
-    const hlHtml = hls.map(h => {
-      const cls = h.startsWith('Low') ? 'blue' : 'green';
-      return `<span class="bc-nutri-hl ${cls}">${esc(h)}</span>`;
-    }).join('');
+  results.innerHTML = html;
 
-    html += `
-      <div class="bc-nutri-section">
-        <div class="bc-nutri-title">🥗 Basket Nutrition (avg per 100g)</div>
-        <div class="bc-nutri-row">${macroRow}</div>
-        <div class="bc-nutri-row">${microRow}</div>
-        ${hlHtml ? `<div class="bc-nutri-highlights">${hlHtml}</div>` : ''}
-      </div>`;
+  // Nutritional coverage cards (appended as live DOM so bar widths animate after render)
+  const cov = data.nutritional_coverage;
+  if (cov && cov.coverage_summary && cov.coverage_summary.length) {
+    results.appendChild(buildCoverageSection(cov, targetDays));
+  }
+  if (data.basket_metrics) {
+    results.appendChild(buildBasketMetricsRow(data.basket_metrics));
+  }
+  if (data.basket_composition) {
+    results.appendChild(buildBasketCompositionBadge(data.basket_composition));
+  }
+}
+
+// ── Nutritional coverage section builder ──────────────────────────────────────
+const _RATING_COLOR = {
+  excellent: '#2e7d32',
+  good:      '#e65100',
+  low:       '#c62828',
+};
+const _RATING_FILL = {
+  excellent: '#66bb6a',
+  good:      '#ff9800',
+  low:       '#ef5350',
+};
+
+function buildCoverageSection(cov, targetDays) {
+  targetDays = targetDays || cov.target_days || 3;
+
+  const section = document.createElement('div');
+  section.className = 'bc-coverage-section';
+
+  const sub = document.createElement('div');
+  sub.className   = 'bc-coverage-subtitle';
+  sub.textContent = 'Fruit & veg contribution (days)';
+  section.appendChild(sub);
+
+  const cards = document.createElement('div');
+  cards.className = 'bc-coverage-cards';
+
+  let _belowFloor = 0;
+  (cov.coverage_summary || []).forEach(item => {
+    const card = document.createElement('div');
+    card.className = 'bc-cov-card';
+
+    const ratio   = item.days_covered / targetDays;
+    const fillPct = Math.min(ratio, 1) * 100;
+    const color   = ratio >= BC_COVERAGE_FULL_RATIO ? '#2e7d32' : ratio >= COVERAGE_MODERATE_RATIO ? '#e65100' : '#c62828';
+    const fill    = ratio >= BC_COVERAGE_FULL_RATIO ? '#66bb6a' : ratio >= COVERAGE_MODERATE_RATIO ? '#ff9800' : '#ef5350';
+    if (ratio < BC_COVERAGE_FULL_RATIO) _belowFloor++;
+
+    card.innerHTML =
+      `<div class="bc-cov-name">${esc(item.display_name)}</div>` +
+      `<div class="bc-cov-row">` +
+        `<span class="bc-cov-days" style="color:${color};">${item.days_covered.toFixed(1)}d</span>` +
+        `<div class="bc-cov-bar-wrap">` +
+          `<div class="bc-cov-bar-fill" style="width:${fillPct.toFixed(1)}%;background:${fill};"></div>` +
+        `</div>` +
+      `</div>`;
+
+    cards.appendChild(card);
+  });
+  section.appendChild(cards);
+
+  const summary = document.createElement('div');
+  summary.className = 'bc-coverage-summary';
+  if (_belowFloor === 0) {
+    summary.textContent = 'All nutrients on target.';
+    summary.style.color = '#2e7d32';
+  } else {
+    summary.textContent = `${_belowFloor} nutrient${_belowFloor > 1 ? 's' : ''} below target — try increasing the day target.`;
+    summary.style.color = '#e65100';
+  }
+  section.appendChild(summary);
+
+  const footnote = document.createElement('div');
+  footnote.className   = 'bc-coverage-footnote';
+  footnote.textContent = 'Potassium and folate targets adjusted for fruit & veg contribution.';
+  section.appendChild(footnote);
+
+  return section;
+}
+
+function buildBasketMetricsRow(metrics) {
+  const _colorClass = {
+    good: 'green', moderate: 'orange', low: 'red',
+    high: 'green', medium: 'orange',
+  };
+  const parts = [];
+  const div_m = metrics.diversity;
+  const nov_m = metrics.novelty;
+  const n     = metrics.n_products;
+  if (div_m && div_m.score != null) {
+    const cls = _colorClass[div_m.interpretation] || '';
+    parts.push(`Diversity: <span class="bc-basket-metric-val ${cls}">${div_m.score.toFixed(2)}</span>`);
+  }
+  if (nov_m && nov_m.mean != null) {
+    const cls = _colorClass[nov_m.interpretation] || '';
+    parts.push(`Novelty: <span class="bc-basket-metric-val ${cls}">${nov_m.mean.toFixed(1)}</span>`);
+  }
+  if (n) parts.push(`${n} products`);
+  const div = document.createElement('div');
+  div.className = 'bc-basket-metrics';
+  div.innerHTML =
+    `<span class="bc-basket-metrics-label">Basket metrics</span>` +
+    (parts.length ? parts.join(' &nbsp;·&nbsp; ') : '');
+  return div;
+}
+
+function buildBasketCompositionBadge(comp) {
+  const nFruits = comp.n_fruits || 0;
+  const nVeg    = comp.n_vegetables || 0;
+  const nOther  = comp.n_other || 0;
+  const cls = comp.balance_ok
+    ? 'green'
+    : (nFruits < 2 && nVeg < 2) ? 'red' : 'orange';
+  const div = document.createElement('div');
+  div.className = `bc-composition-badge ${cls}`;
+  div.textContent =
+    `Basket: ${nFruits} fruit${nFruits === 1 ? '' : 's'} · ` +
+    `${nVeg} vegetable${nVeg === 1 ? '' : 's'} · ${nOther} other`;
+  return div;
+}
+
+// ── Live basket nutrition ──────────────────────────────────────────────────────
+const _basketNutriTimers = { a: null, b: null };
+
+const _NUTRI_FR_MAP = {
+  fiber: 'Fibres', vitamin_c: 'Vitamine C', potassium: 'Potassium',
+  folate: 'Folates', beta_carotene: 'Bêta-carotène',
+  magnesium: 'Magnésium', iron: 'Fer',
+};
+const _NUTRI_ORDER = ['fiber','vitamin_c','potassium','folate','beta_carotene'];
+
+function toggleBasketNutriBody(panelId) {
+  const body    = document.getElementById(`basket-nutri-body-${panelId}`);
+  const chevron = document.getElementById(`basket-nutri-chevron-${panelId}`);
+  const hidden  = body.classList.toggle('hidden');
+  chevron.textContent = hidden ? '▼' : '▲';
+}
+
+function scheduleBasketNutriUpdate(panelId) {
+  if (_basketNutriTimers[panelId]) clearTimeout(_basketNutriTimers[panelId]);
+  _basketNutriTimers[panelId] = setTimeout(() => fetchBasketNutrition(panelId), BASKET_NUTRI_DEBOUNCE_MS);
+}
+
+async function fetchBasketNutrition(panelId) {
+  const items   = S.panels[panelId].items;
+  const wrap    = document.getElementById(`basket-nutri-${panelId}`);
+  const body    = document.getElementById(`basket-nutri-body-${panelId}`);
+  const chevron = document.getElementById(`basket-nutri-chevron-${panelId}`);
+
+  if (!items.length || !S.user_id) {
+    wrap.classList.add('hidden');
+    return;
   }
 
-  results.innerHTML = html;
+  const basketItems = items
+    .map(name => {
+      const id = _pid(name);
+      if (!id) return null;
+      return { product_id: id, quantity_units: S.panels[panelId].quantities[name] || 1 };
+    })
+    .filter(Boolean);
+  if (!basketItems.length) {
+    wrap.classList.add('hidden');
+    return;
+  }
+
+  try {
+    const res = await fetch('/basket_nutrition', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: S.user_id, items: basketItems }),
+    });
+    if (!res.ok) return;
+    const cov = await res.json();
+    if (cov.error) return;
+
+    if (cov.items) {
+      const pidToSg = {};
+      cov.items.forEach(it => { pidToSg[it.product_id] = it.serving_size_g; });
+      S.panels[panelId].items.forEach(name => {
+        const pid = _pid(name);
+        if (pid && pid in pidToSg) S.panels[panelId].serving_sizes[name] = pidToSg[pid];
+      });
+    }
+    renderBasketNutritionPills(panelId, cov);
+
+    const wasHidden = wrap.classList.contains('hidden');
+    wrap.classList.remove('hidden');
+    if (wasHidden) {
+      body.classList.remove('hidden');
+      chevron.textContent = '▲';
+    }
+  } catch (_) { /* silent fail — never break basket UX */ }
+}
+
+function renderBasketNutritionPills(panelId, cov) {
+  const pillsEl = document.getElementById(`basket-nutri-pills-${panelId}`);
+  const recoEl  = document.getElementById(`basket-nutri-reco-${panelId}`);
+  const days    = cov.days_covered || {};
+
+  pillsEl.innerHTML = '';
+  _NUTRI_ORDER.forEach(key => {
+    const val = days[key];
+    if (val == null) return;
+    const ratio   = val;
+    const color   = ratio >= BASKET_NUTRI_FULL_RATIO ? '#2e7d32' : ratio >= COVERAGE_MODERATE_RATIO ? '#e65100' : '#c62828';
+    const fill    = ratio >= BASKET_NUTRI_FULL_RATIO ? '#66bb6a' : ratio >= COVERAGE_MODERATE_RATIO ? '#ff9800' : '#ef5350';
+    const fillPct = Math.min(ratio, 1) * 100;
+    const card    = document.createElement('div');
+    card.className = 'bc-cov-card';
+    card.innerHTML =
+      `<div class="bc-cov-name">${esc(_NUTRI_FR_MAP[key] || key)}</div>` +
+      `<div class="bc-cov-row">` +
+        `<span class="bc-cov-days" style="color:${color};">${val.toFixed(1)}d</span>` +
+        `<div class="bc-cov-bar-wrap">` +
+          `<div class="bc-cov-bar-fill" style="width:${fillPct.toFixed(1)}%;background:${fill};"></div>` +
+        `</div>` +
+      `</div>`;
+    pillsEl.appendChild(card);
+  });
+
+  const weakest     = cov.weakest_nutrient;
+  const weakestDays = weakest ? (days[weakest] ?? 0) : 1;
+  if (!weakest || weakestDays >= BASKET_NUTRI_FULL_RATIO) {
+    recoEl.textContent = '✓ Good nutritional balance.';
+    recoEl.className   = 'basket-nutri-reco ok';
+  } else {
+    const name        = _NUTRI_FR_MAP[weakest] || weakest;
+    recoEl.textContent = `Consider adding more ${name} — only ${weakestDays.toFixed(1)}d covered so far. Try increasing quantities or adding more items.`;
+    recoEl.className   = 'basket-nutri-reco';
+  }
+}
+
+// ── Basket quantity helpers ────────────────────────────────────────────────────
+function changeQty(panelId, name, delta) {
+  const cur  = S.panels[panelId].quantities[name] || 1;
+  const next = cur + delta;
+  if (next <= 0) {
+    removeBasketTag(panelId, name);
+  } else {
+    S.panels[panelId].quantities[name] = next;
+    renderBasketTags(panelId);
+    scheduleBasketNutriUpdate(panelId);
+  }
+}
+
+function updateBasketTotal(panelId) {
+  const rowEl = document.getElementById(`basket-total-${panelId}`);
+  const valEl = document.getElementById(`basket-total-val-${panelId}`);
+  const items = S.panels[panelId].items;
+  const qtys  = S.panels[panelId].quantities;
+  if (!items.length) { rowEl.classList.add('hidden'); return; }
+  const total = items.reduce((sum, name) => sum + (qtys[name] || 1) * _price(name), 0);
+  valEl.textContent = `€${total.toFixed(2)}`;
+  rowEl.classList.remove('hidden');
 }
 
 // ── Util ───────────────────────────────────────────────────────────────────────
@@ -1762,14 +2445,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('load-btn')    .addEventListener('click', loadSession);
   document.getElementById('user-sel')    .addEventListener('change', e => loadUserProfile(e.target.value));
-  document.getElementById('chat-toggle') .addEventListener('click', toggleSidebar);
-  document.getElementById('chat-close')  .addEventListener('click', toggleSidebar);
-  document.getElementById('chat-send')   .addEventListener('click', sendChat);
   document.getElementById('export-btn')  .addEventListener('click', exportSession);
-
-  document.getElementById('chat-input').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
-  });
 
   document.querySelectorAll('.method-sel').forEach(sel => {
     sel.addEventListener('change', () => onMethodChange(sel.dataset.panel));
@@ -1777,15 +2453,25 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.goal-sel').forEach(sel => {
     sel.addEventListener('change', () => onGoalChange(sel.dataset.panel));
   });
-  document.querySelectorAll('.history-sel').forEach(sel => {
-    sel.addEventListener('change', () => onHistoryChange(sel.dataset.panel));
-  });
   document.querySelectorAll('.rec-btn').forEach(btn => {
     btn.addEventListener('click', () => getRecs(btn.dataset.panel));
   });
 
   document.getElementById('basket-creator-btn').addEventListener('click', toggleBasketCreator);
   document.getElementById('bc-generate-btn').addEventListener('click', generateBasket);
+
+  // Slider live label
+  const bcSlider = document.getElementById('bc-target-days');
+  if (bcSlider) {
+    const _updateSliderLabel = () => {
+      const v    = parseFloat(bcSlider.value);
+      const days = v === 1 ? '1 day' : `${v} days`;
+      document.getElementById('bc-target-days-label').textContent = days;
+      document.getElementById('bc-target-desc').textContent =
+        `Cover ${days} of daily nutritional needs`;
+    };
+    bcSlider.addEventListener('input', _updateSliderLabel);
+  }
 });
 </script>
 </body>

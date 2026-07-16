@@ -1,19 +1,20 @@
 """
 User-based collaborative filtering baseline for Amanda (fruits & vegetables shop).
 
-Two modes, detected automatically:
-  cold_start   — no purchase history; recommends popular items ranked by nutritional goals
-  with_history — finds users with similar purchase histories and recommends what they
-                 bought that the target user has not, blended with nutritional goals
+Requires purchase history. Raises ValueError for users without history — use
+content_based or llm instead.
 
-Nutritional goals are a mandatory component in both modes.
+Finds users with similar purchase histories and recommends what they bought that the
+target user has not, blended with nutritional goals.
 """
 from __future__ import annotations
 
 import logging
 import os
+import pickle
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,20 +24,19 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.preprocessing import MinMaxScaler
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from Phase1.pairings.pairing_filter import load_pairings, get_complements
+from Phase1.pairings.pairing_filter import load_pairings
 from Phase1.constraints.filter import ConstraintFilter
+from Phase1.constraints.expander import (
+    load_expanded_constraints, ExpandedConstraintFilter,
+)
 from baselines import goal_weights_cache as _gwc
-from baselines.utils import _safe_print, _col_norm
+from baselines.nutritional_targets import get_gap_filling_products
+from baselines.utils import _safe_print, _col_norm, match_items_to_catalogue, get_family
 
 logger = logging.getLogger(__name__)
 
-# Score weights
-# cold_start  : POPULARITY(1.0)
-# with_history: CF(1.0)
-_CF_WEIGHT         = 1.00
-_GOAL_WEIGHT       = 0.00
-_POPULARITY_WEIGHT = 1.00
-_GOAL_WEIGHT_COLD  = 0.00
+FAMILY_OVERLAP_PENALTY = 0.4  # score multiplier when product family already covered
+DEFAULT_N_NEIGHBOURS = 20     # default number of similar users considered per recommendation
 
 # Users column buckets — matched after normalisation (lowercase, spaces→underscores)
 _HISTORY_COLS = {
@@ -63,6 +63,8 @@ _MICRO_COLS = [
     "vitamin_c_mg_per_100g", "potassium_mg_per_100g", "folate_ug_per_100g",
     "beta_carotene_ug_per_100g", "magnesium_mg_per_100g", "iron_mg_per_100g",
 ]
+BASKET_NEIGHBOUR_WEIGHT = 0.5  # blend weight for basket-based CF signal
+
 # Generic nutritional goal defaults (overridden by user profile keywords)
 _DEFAULT_GOAL_WEIGHTS = {
     "proteins_per_100g":  0.30,
@@ -81,55 +83,123 @@ class CollaborativeFilteringRecommender:
         users_path: str,
         history_path: str = "",
         pairings_path: str = "",
+        cf_cache_path: str = "",
+        recompute: bool = False,
+        history_df: "pd.DataFrame | None" = None,
     ) -> None:
         """Initialise recommender by loading catalogue, users, history, and optional pairings."""
+        _t_total = time.perf_counter()
+
+        _t0 = time.perf_counter()
         self._catalogue = self._load_catalogue(catalogue_path)
+        logger.debug("CF: load catalogue %.2fs", time.perf_counter() - _t0)
+
+        _t0 = time.perf_counter()
         self._users = pd.read_excel(users_path)
+        logger.debug("CF: load users %.2fs", time.perf_counter() - _t0)
+
         self._history_path = history_path
+        self._history_df = history_df
         self._active_num_cols = [c for c in _NUM_COLS if c in self._catalogue.columns]
+
+        _t0 = time.perf_counter()
         self._scaler, self._num_matrix = self._build_numerical_features()
         self._col_idx = {c: i for i, c in enumerate(self._active_num_cols)}
-        # User-item binary matrix, product title list, uid→row, hist title→prod_id, hist title→catalogue name
-        (
-            self._user_item_matrix,
-            self._product_titles,
-            self._uid_to_matrix_row,
-            self._hist_title_to_pid,
-            self._hist_title_to_cat_name,
-        ) = self._build_user_item_matrix()
+        logger.debug("CF: numerical features %.2fs", time.perf_counter() - _t0)
+
+        # User-item binary matrix — load from cache or recompute
+        _t0 = time.perf_counter()
+        _matrix_cached = self._load_cf_cache(cf_cache_path, recompute)
+        if _matrix_cached is not None:
+            (
+                self._user_item_matrix,
+                self._product_titles,
+                self._uid_to_matrix_row,
+                self._hist_title_to_pid,
+                self._hist_title_to_cat_name,
+            ) = _matrix_cached
+            logger.debug("CF: user-item matrix (from cache) %.2fs", time.perf_counter() - _t0)
+        else:
+            (
+                self._user_item_matrix,
+                self._product_titles,
+                self._uid_to_matrix_row,
+                self._hist_title_to_pid,
+                self._hist_title_to_cat_name,
+            ) = self._build_user_item_matrix()
+            logger.debug("CF: user-item matrix (built) %.2fs", time.perf_counter() - _t0)
+            self._save_cf_cache(cf_cache_path)
+
         self._popularity = self._user_item_matrix.sum(axis=0)  # (n_products,)
-        # Per-user purchase history map: user_id → [product_title, ...]
-        self._user_history_map: dict[str, list[str]] = self._load_history_map(history_path)
+
+        _n_hist = len(self._product_titles)
+        _n_cat  = len(self._catalogue)
+        _pct    = 100.0 * _n_hist / _n_cat if _n_cat > 0 else 0.0
+        logger.warning(
+            "[CF] Purchase history covers %d of %d catalogue products (%.1f%%). "
+            "%d products are permanently invisible to CF recommendations.",
+            _n_hist, _n_cat, _pct, _n_cat - _n_hist,
+        )
+
+        # Reverse mapping: P-format product_id → column index in user_item_matrix
+        self._pid_to_hist_col: dict[str, int] = {}
+        for _i, _title in enumerate(self._product_titles):
+            _pid = self._hist_title_to_pid.get(_title)
+            if _pid:
+                self._pid_to_hist_col[_pid] = _i
+
+        _t0 = time.perf_counter()
+        self._user_history_map: dict[str, list[str]] = self._load_history_map(history_path, self._history_df)
         if self._user_history_map:
             logger.info("Loaded purchase history for %d users.", len(self._user_history_map))
-        # Nutritional distinctiveness — used as popularity proxy when no history data exists
+        logger.debug("CF: history map %.2fs", time.perf_counter() - _t0)
+
         self._nutritional_distinctiveness = self._build_nutritional_distinctiveness()
-        # Flavour pairing cache — auto-detected at standard path if not given
+
+        _t0 = time.perf_counter()
         _ppath = pairings_path or str(
-            Path(catalogue_path).parent.parent / "processed" / "flavour_pairings.json"
+            Path(catalogue_path).parent.parent / "processed" / "flavour_pairings_534.json"
         )
         self._pairings = load_pairings(_ppath)
         if self._pairings:
             logger.info("Loaded flavour pairings for %d products.", len(self._pairings))
+        logger.debug("CF: load pairings %.2fs", time.perf_counter() - _t0)
+
         self._report_column_detection()
         for col in _MICRO_COLS:
             if col not in self._catalogue.columns:
                 logger.warning("Micronutrient column '%s' not in catalogue — skipped.", col)
-        _cache_path = str(Path(__file__).parent / "goal_weights_cache.json")
+
+        _t0 = time.perf_counter()
+        _cache_path = str(Path(__file__).parent / "goal_weights_cache_534.json")
         self._goal_weights_cache = _gwc.load_or_rebuild(_cache_path, self._users)
-        self._goal_weight_matrix = self._build_goal_weight_matrix()
+        logger.debug("CF: goal weights %.2fs", time.perf_counter() - _t0)
+
         if "price" in self._catalogue.columns:
             self._prices = self._catalogue["price"].fillna(0.0).values.astype(float)
         else:
             logger.warning("'price' column missing from catalogue — basket prices will be 0.0.")
             self._prices = np.zeros(len(self._catalogue))
+
+        _t0 = time.perf_counter()
+        _expanded_path = Path(__file__).resolve().parent.parent / "data" / "processed" / "expanded_constraints_534.json"
         try:
-            self._constraint_filter: ConstraintFilter | None = ConstraintFilter(
-                self._catalogue, self._users
+            expanded = load_expanded_constraints(str(_expanded_path))
+            self._constraint_filter: ConstraintFilter | None = ExpandedConstraintFilter(
+                self._catalogue, self._users, expanded
             )
-        except Exception as exc:
-            logger.warning("ConstraintFilter init failed: %s — pre-filtering disabled.", exc)
-            self._constraint_filter = None
+            logging.info("[Constraints] Loaded expanded constraints for %d users",
+                         len(expanded))
+        except FileNotFoundError:
+            logging.warning(
+                "[Constraints] expanded_constraints_534.json not found — "
+                "falling back to static ConstraintFilter. "
+                "Run Phase1/build/03_expand.py to generate it."
+            )
+            self._constraint_filter = ConstraintFilter(self._catalogue, self._users)
+        logger.debug("CF: constraint filter %.2fs", time.perf_counter() - _t0)
+
+        logger.debug("CF loaded in %.1fs", time.perf_counter() - _t_total)
 
     # ------------------------------------------------------------------
     # Loading & feature building
@@ -140,6 +210,33 @@ class CollaborativeFilteringRecommender:
         df = pd.read_excel(path)
         df.insert(0, "product_id", [f"P{i + 1:04d}" for i in range(len(df))])
         return df.reset_index(drop=True)
+
+    def _load_cf_cache(self, cache_path: str, recompute: bool):
+        """Return cached user-item matrix tuple, or None if cache is absent/stale."""
+        if not recompute and cache_path and Path(cache_path).exists():
+            with open(cache_path, "rb") as fh:
+                result = pickle.load(fh)
+            logger.debug("Loaded CF matrix from cache (skipping recomputation)")
+            return result
+        return None
+
+    def _save_cf_cache(self, cache_path: str) -> None:
+        """Persist the user-item matrix tuple to disk."""
+        if not cache_path:
+            return
+        Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
+        with open(cache_path, "wb") as fh:
+            pickle.dump(
+                (
+                    self._user_item_matrix,
+                    self._product_titles,
+                    self._uid_to_matrix_row,
+                    self._hist_title_to_pid,
+                    self._hist_title_to_cat_name,
+                ),
+                fh,
+            )
+        logger.debug("Recomputed and saved CF matrix")
 
     def _build_numerical_features(self):
         """Build min-max scaled numerical feature matrix from nutritional columns."""
@@ -167,8 +264,9 @@ class CollaborativeFilteringRecommender:
                     pass
             return s
 
-        if self._history_path and os.path.exists(self._history_path):
-            hist_df = pd.read_excel(self._history_path)
+        if self._history_df is not None or (self._history_path and os.path.exists(self._history_path)):
+            hist_df = (self._history_df.copy() if self._history_df is not None
+                       else pd.read_excel(self._history_path))
 
             # Normalise product IDs to P-format so they match the catalogue
             hist_df["product_id"] = hist_df["product_id"].astype(str).apply(_norm_pid)
@@ -282,7 +380,8 @@ class CollaborativeFilteringRecommender:
         mode: str = "home",
         k: int = 10,
         history: list[str] | None = None,
-        n_neighbours: int = 20,
+        n_neighbours: int = DEFAULT_N_NEIGHBOURS,
+        basket: list[str] | None = None,
     ) -> list[dict]:
         """
         Return up to k recommendations.
@@ -294,6 +393,9 @@ class CollaborativeFilteringRecommender:
         k            : number of recommendations
         history      : explicit purchase list (overrides users.xlsx)
         n_neighbours : number of similar users to consider (with_history only)
+        basket       : product titles currently in the user's basket; triggers
+                       a 50/50 blend of profile-neighbour and basket-neighbour
+                       CF signals when non-empty
         """
         user_row = self._get_user(user_id)
         # Stored history from the history file (authoritative)
@@ -309,185 +411,102 @@ class CollaborativeFilteringRecommender:
         goal_weights = self._resolve_goal_weights(user_row)
         logger.debug("Nutritional goal weights: %s", goal_weights)
 
+        excluded = self._get_excluded_catalogue_indices(user_id, user_row)
+
+        # Basket signal: find users who bought the same basket items
+        basket_cf_scores: np.ndarray | None = None
+        basket_pids: list[str] = []
+        if basket and purchase_history:
+            matched = match_items_to_catalogue(basket, self._catalogue)
+            basket_pids = [m["product_id"] for m in matched if "product_id" in m]
+            if basket_pids:
+                b_idx, b_sims = self._get_basket_neighbours(basket_pids, n_neighbours)
+                if len(b_idx) > 0:
+                    bmat = self._user_item_matrix[b_idx]
+                    basket_cf_scores = (b_sims @ bmat) / (b_sims.sum() + 1e-9)
+
         if purchase_history:
             recs = self._recommend_with_history(
-                user_row, purchase_history, k, n_neighbours
+                user_row, purchase_history, k, n_neighbours, excluded,
+                basket_pids=basket_pids, basket_cf_scores=basket_cf_scores,
             )
             mode_label = "with_history"
+            if len(recs) < k:
+                n_needed = k - len(recs)
+                logger.info(
+                    "[CF] Topping up %d slots from nutritional distinctiveness fallback",
+                    n_needed,
+                )
+                rec_pids = {r["product_id"] for r in recs}
+                excluded_pids_fb = {
+                    str(self._catalogue.iloc[i]["product_id"])
+                    for i in (excluded or set())
+                    if i < len(self._catalogue)
+                }
+                basket_pids_set = set(basket_pids)
+                fb_scores = self._nutritional_distinctiveness.copy()
+                for _fi in range(len(self._catalogue)):
+                    _pid = str(self._catalogue.iloc[_fi]["product_id"])
+                    if _pid in rec_pids or _pid in excluded_pids_fb or _pid in basket_pids_set:
+                        fb_scores[_fi] = -1.0
+                fb_idx = [
+                    int(i) for i in np.argsort(fb_scores)[::-1]
+                    if fb_scores[i] >= 0
+                ][:n_needed]
+                for rank_offset, fi in enumerate(fb_idx, start=len(recs) + 1):
+                    cat_row = self._catalogue.iloc[fi]
+                    _pid  = str(cat_row["product_id"])
+                    _name = str(cat_row.get("title", _pid))
+                    recs.append({
+                        "rank":         rank_offset,
+                        "product_id":   _pid,
+                        "product_name": _name,
+                        "section":      "Nutritional Variety",
+                        "score":        round(float(fb_scores[fi]), 4),
+                        "reason": (
+                            "Recommended for nutritional variety — extends beyond "
+                            "your purchase history."
+                        ),
+                        "fallback": True,
+                    })
         else:
-            recs = self._recommend_cold_start(user_row, k)
-            mode_label = "cold_start"
+            raise ValueError(
+                "Collaborative filtering requires purchase history. "
+                "This user has no history — use content_based or llm "
+                "instead, or call CF in with_history mode only."
+            )
+
+        # Gap-filling slots (only when basket items were resolved to catalogue IDs)
+        if basket_pids:
+            n_gap    = max(2, k // 5 + 1)
+            n_normal = k - n_gap
+            recs     = recs[:n_normal]
+            _already = {r["product_id"] for r in recs}
+            _basket_items = [{"product_id": pid} for pid in basket_pids]
+            _safe_user = user_row if user_row is not None else pd.Series(dtype=object)
+            try:
+                _gap_items = get_gap_filling_products(
+                    _basket_items, self._catalogue, _safe_user,
+                    _already, n_gap,
+                )
+                for gi in _gap_items:
+                    recs.append({
+                        "rank":         len(recs) + 1,
+                        "product_id":   gi["product_id"],
+                        "product_name": gi["product_name"],
+                        "section":      "Nutritional Gap",
+                        "score":        0.0,
+                        "reason":       gi["reason"],
+                        "gap_fill":     True,
+                        "gap_nutrient": gi["gap_nutrient"],
+                    })
+            except Exception as exc:
+                logger.warning("[CF] Gap-filling failed: %s", exc)
 
         self._print_recommendations(mode_label, recs, user_id)
         return recs
 
-    def recommend_basket(self, basket: list[str], k: int = 5) -> list[dict]:
-        """
-        Return up to k products frequently co-purchased alongside the basket items,
-        with reasons drawn from the flavour pairing cache where available.
-
-        Parameters
-        ----------
-        basket : list of product title strings already in the basket
-        k      : number of recommendations to return
-        """
-        if not basket:
-            return []
-
-        basket_ids  = self._titles_to_ids(basket)
-        basket_vec  = self._history_to_vector(basket)
-        basket_indices = [i for i, v in enumerate(basket_vec) if v > 0]
-        basket_set  = set(basket_ids)
-        has_data    = bool(self._popularity.sum() > 0)
-
-        # ── Co-purchase scoring ───────────────────────────────────────────
-        if basket_indices and self._user_item_matrix.shape[1] > 0 and has_data:
-            overlap      = self._user_item_matrix[:, basket_indices].sum(axis=1)
-            user_weights = overlap / (len(basket_indices) + 1e-9)
-            co_scores    = user_weights @ self._user_item_matrix
-            co_scores    = self._align_to_catalogue(co_scores)
-        else:
-            co_scores = self._nutritional_distinctiveness.copy()
-
-        for i in basket_indices:
-            if i < len(co_scores):
-                co_scores[i] = -1.0
-
-        top_idx = np.argsort(co_scores)[::-1][:k]
-        bname   = basket[0] if basket else "your basket"
-
-        recs: list[dict] = []
-        for rank, idx in enumerate(top_idx, start=1):
-            row      = self._catalogue.iloc[idx]
-            pid      = str(row.get("product_id", f"P{idx:04d}"))
-            rec_name = str(row.get("title", pid))
-
-            # ── Reason: pairing cache first, fallback second ──────────────
-            reason = self._pairing_reason_for(pid, basket_ids, basket)
-            if reason is None:
-                reason = f"Customers who bought {bname} also frequently bought this."
-
-            recs.append({
-                "rank":         rank,
-                "product_id":   pid,
-                "product_name": rec_name,
-                "section":      "Pairs Well",
-                "score":        round(float(co_scores[idx]), 4),
-                "reason":       reason,
-            })
-
-        self._print_recommendations("basket", recs, basket)
-        return recs
-
-    def recommend_nutritional(self, user_id: Any, k: int = 10) -> list[dict]:
-        """
-        Goal-weight cosine similarity recommendations.
-
-        1. Compute cosine similarity between the current user's goal weight vector
-           and every history user's goal weight vector.
-        2. Take the top-10 most similar users as neighbours.
-        3. Recommend products those neighbours bought most frequently that the
-           current user has not bought.
-
-        Reason template:
-          'Customers with similar nutritional goals frequently buy this — it is a
-           strong source of [nutrient_1] and [nutrient_2].'
-        """
-        user_row     = self._get_user(user_id)
-        goal_weights = self._get_goal_weights_for_user(user_id, user_row)
-
-        cat_scores = self._nutritional_catalogue_scores(user_id, goal_weights)
-
-        top_idx = np.argsort(cat_scores)[::-1][:k]
-
-        recs = []
-        for rank, idx in enumerate(top_idx, start=1):
-            row  = self._catalogue.iloc[idx]
-            pid  = str(row.get("product_id", f"P{idx:04d}"))
-            name = str(row.get("title", pid))
-            recs.append({
-                "rank":         rank,
-                "product_id":   pid,
-                "product_name": name,
-                "section":      "Nutritional Fit",
-                "score":        round(float(cat_scores[idx]), 4),
-                "reason":       self._generate_reason_nutritional_v2(int(idx), goal_weights),
-            })
-
-        self._print_recommendations("nutritional", recs, user_id)
-        return recs
-
-    def get_candidates(self, user_id: Any, k: int = 10) -> list[dict]:
-        """Return top-k candidate products for user_id using the default recommendation path."""
-        return self.recommend(user_id, k=k)
-
-    def create_basket(self, user_id: Any, max_price: float) -> dict:
-        """
-        Build a budget-constrained shopping basket using goal-weight neighbour scoring.
-
-        Returns {"products": [...], "total_price": float, "budget_used_pct": float}
-        Strategy (maximise / minimise / fixed_6) is derived from the user's main_goal.
-        """
-        user_row     = self._get_user(user_id)
-        goal_weights = self._get_goal_weights_for_user(user_id, user_row)
-        scores       = self._nutritional_catalogue_scores(user_id, goal_weights)
-        strategy     = _gwc.basket_strategy(user_row)
-
-        excluded = self._get_excluded_catalogue_indices(user_id, user_row)
-        if excluded:
-            scores = scores.copy()
-            scores[list(excluded)] = -1.0
-
-        sorted_idx   = [int(i) for i in np.argsort(scores)[::-1] if scores[i] >= 0]
-        target_count = {"maximise": None, "minimise": 3, "fixed_6": 6}[strategy]
-
-        products: list[dict] = []
-        total = 0.0
-        for idx in sorted_idx:
-            if target_count is not None and len(products) >= target_count:
-                break
-            price = float(self._prices[idx])
-            if total + price > max_price:
-                continue
-            row  = self._catalogue.iloc[idx]
-            pid  = str(row.get("product_id", f"P{idx:04d}"))
-            name = str(row.get("title", pid))
-            products.append({
-                "product_id":   pid,
-                "product_name": name,
-                "price":        round(price, 2),
-                "reason":       self._generate_reason_nutritional_v2(idx, goal_weights),
-            })
-            total += price
-
-        budget_pct = round(total / max_price * 100, 1) if max_price > 0 else 0.0
-        return {
-            "products":        products,
-            "total_price":     round(total, 2),
-            "budget_used_pct": budget_pct,
-        }
-
     # -- Nutritional-mode helpers ---------------------------------------------
-
-    def _build_goal_weight_matrix(self) -> np.ndarray:
-        """
-        Build a (n_history_users x n_axes) goal-weight matrix.
-        Profiled users get weights from the cache; others get default_weights().
-        """
-        axes    = _gwc.ALL_AXES
-        n_users = self._user_item_matrix.shape[0]
-        row_to_uid: dict[int, str] = {v: u for u, v in self._uid_to_matrix_row.items()}
-        matrix  = np.zeros((n_users, len(axes)), dtype=np.float32)
-        for row_idx in range(n_users):
-            uid     = row_to_uid.get(row_idx, "")
-            weights = self._goal_weights_cache.get(uid) or _gwc.default_weights()
-            for j, axis in enumerate(axes):
-                matrix[row_idx, j] = float(weights.get(axis, 0.0))
-        if n_users:
-            logger.info("Built goal-weight matrix for %d users (%d axes).", n_users, len(axes))
-        else:
-            logger.info("No history users — goal-weight matrix is empty.")
-        return matrix
 
     def _get_goal_weights_for_user(self, user_id: Any, user_row: pd.Series | None) -> dict:
         """Return personalised goal weights for user_id, falling back to defaults."""
@@ -497,95 +516,6 @@ class CollaborativeFilteringRecommender:
         if user_row is not None:
             return _gwc.compute_weights_for_user(user_row)
         return _gwc.default_weights()
-
-    def _nutrition_score_v2(self, goal_weights: dict) -> np.ndarray:
-        """Weighted sum across all goal axes (catalogue space), normalized to [0, 1]."""
-        score = np.zeros(len(self._catalogue))
-        for col, w in goal_weights.items():
-            if w > 0 and col in self._col_idx:
-                score += w * self._num_matrix[:, self._col_idx[col]]
-        lo, hi = score.min(), score.max()
-        return (score - lo) / (hi - lo + 1e-9)
-
-    def _generate_reason_nutritional_v2(self, idx: int, goal_weights: dict) -> str:
-        """
-        Reason template:
-        'Customers with similar nutritional goals frequently buy this — it is a
-         strong source of [nutrient_1] and [nutrient_2].'
-
-        Top-2 = axes with highest normalised value at this product, among
-        positive-weight axes.
-        """
-        pos_axes = [
-            (col, float(self._num_matrix[idx, self._col_idx[col]]))
-            for col, w in goal_weights.items()
-            if w > 0 and col in self._col_idx
-        ]
-        pos_axes.sort(key=lambda x: -x[1])
-
-        top2_parts: list[str] = []
-        for col, _ in pos_axes[:2]:
-            raw = self._catalogue.iloc[idx].get(col)
-            if pd.notna(raw):
-                unit = _gwc.UNITS.get(col, "")
-                name = _gwc.DISPLAY_NAMES.get(col, col)
-                top2_parts.append(f"{name} ({float(raw):.1f}{unit}/100g)")
-
-        if not top2_parts:
-            return "Customers with similar nutritional goals frequently buy this product."
-
-        nutrients_str = " and ".join(top2_parts)
-        return (
-            f"Customers with similar nutritional goals frequently buy this — "
-            f"it is a strong source of {nutrients_str}."
-        )
-
-    def _nutritional_catalogue_scores(self, user_id: Any, goal_weights: dict) -> np.ndarray:
-        """
-        Return catalogue-space scores by neighbour purchase frequency.
-        Falls back to pure nutritional scoring when no neighbour data is available.
-        """
-        uid_str = str(user_id)
-        if self._goal_weight_matrix.shape[0] == 0:
-            return self._nutrition_score_v2(goal_weights)
-
-        axes     = _gwc.ALL_AXES
-        user_vec = np.array([[goal_weights.get(a, 0.0) for a in axes]], dtype=np.float32)
-        sims     = cosine_similarity(user_vec, self._goal_weight_matrix).flatten()
-
-        self_row = self._uid_to_matrix_row.get(uid_str, -1)
-        if self_row >= 0:
-            sims[self_row] = -1.0
-
-        top_neighbour_rows = np.argsort(sims)[::-1][:min(10, len(sims))]
-        row_to_uid: dict[int, str] = {v: u for u, v in self._uid_to_matrix_row.items()}
-
-        user_pids: set[str] = set()
-        for title in self._user_history_map.get(uid_str, []):
-            pid = self._hist_title_to_pid.get(title.lower().strip(), "")
-            if pid:
-                user_pids.add(pid)
-
-        cat_pid_counts: dict[str, int] = {}
-        for row_idx in top_neighbour_rows:
-            neighbour_uid = row_to_uid.get(int(row_idx), "")
-            for title in self._user_history_map.get(neighbour_uid, []):
-                pid = self._hist_title_to_pid.get(title.lower().strip(), "")
-                if pid and pid not in user_pids:
-                    cat_pid_counts[pid] = cat_pid_counts.get(pid, 0) + 1
-
-        n = len(self._catalogue)
-        cat_scores = np.zeros(n)
-        for cat_idx, row in self._catalogue.iterrows():
-            pid = str(row["product_id"])
-            if pid not in user_pids:
-                cat_scores[cat_idx] = cat_pid_counts.get(pid, 0)
-
-        max_count = cat_scores.max()
-        if max_count == 0:
-            return self._nutrition_score_v2(goal_weights)
-        cat_scores /= max_count
-        return cat_scores
 
     def _get_excluded_catalogue_indices(self, user_id: Any, user_row: pd.Series | None) -> set[int]:
         """Return catalogue row indices for products the user should never receive."""
@@ -597,8 +527,11 @@ class CollaborativeFilteringRecommender:
                 for df in (blocked_df, disliked_df):
                     if not df.empty and "product_id" in df.columns:
                         excluded_pids.update(df["product_id"].astype(str))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "ConstraintFilter.filter failed for user %s: %s — falling back to direct dislike matching.",
+                    user_id, exc,
+                )
 
         if not excluded_pids and user_row is not None:
             raw = user_row.get("disliked_foods", "")
@@ -622,66 +555,39 @@ class CollaborativeFilteringRecommender:
         cat_pids = self._catalogue["product_id"].astype(str)
         return set(self._catalogue.index[cat_pids.isin(excluded_pids)].tolist())
 
-    def _pairing_reason_for(
-        self, rec_pid: str, basket_ids: list[str], basket: list[str]
-    ) -> "str | None":
-        """
-        Look up the pairing cache and return a formatted reason if this product
-        is suggested by any basket item. Returns None if not found.
-        """
-        for i, bid in enumerate(basket_ids):
-            entry = self._pairings.get(bid, {})
-            for p in entry.get("pairings", []):
-                if str(p.get("product_id", "")) == rec_pid:
-                    basket_name = basket[i] if i < len(basket) else bid
-                    r = str(p.get("reason", "")).rstrip(".")
-                    reason_clause = r[0].lower() + r[1:] if r else "they complement each other"
-                    return (
-                        f"Customers who bought {basket_name} also bought this — {reason_clause}."
-                    )
-        return None
-
-    def _titles_to_ids(self, titles: list[str]) -> list[str]:
-        """Map product title strings to product_id strings using the catalogue."""
-        if "title" not in self._catalogue.columns or "product_id" not in self._catalogue.columns:
-            return []
-        cat_titles = self._catalogue["title"].str.lower().str.strip()
-        ids: list[str] = []
-        for t in titles:
-            tl = t.lower().strip()
-            exact = self._catalogue[cat_titles == tl]
-            if not exact.empty:
-                ids.append(str(exact.iloc[0]["product_id"]))
-                continue
-            partial = self._catalogue[cat_titles.str.contains(tl, regex=False)]
-            if not partial.empty:
-                ids.append(str(partial.iloc[0]["product_id"]))
-        return ids
-
-    # ------------------------------------------------------------------
-    # Cold start: popularity (or nutritional distinctiveness) × nutritional goals
-    # ------------------------------------------------------------------
-
-    def _recommend_cold_start(self, user_row: pd.Series | None, k: int) -> list[dict]:
-        """Rank by item popularity or nutritional distinctiveness for users without history."""
-        if self._popularity.sum() > 0 and not self._hist_title_to_pid:
-            # Genuine popularity available in clean-catalogue product space
-            pop_scores = self._popularity / (self._popularity.max() + 1e-9)
-            pop_scores = self._align_to_catalogue(pop_scores)
-        else:
-            # History file loaded: popularity is over history-product space, not catalogue.
-            # Use nutritional distinctiveness so cold-start stays in catalogue space.
-            pop_scores = self._nutritional_distinctiveness
-
-        goal_scores = self._nutrition_goal_score(user_row)
-
-        scores = _POPULARITY_WEIGHT * pop_scores + _GOAL_WEIGHT_COLD * goal_scores
-        top_idx = np.argsort(scores)[::-1][:k]
-        return self._indices_to_recs(top_idx, scores, section="Popular & Nutritious", user_row=user_row, overlap_items={})
-
     # ------------------------------------------------------------------
     # With history: user-based CF + nutritional goals
     # ------------------------------------------------------------------
+
+    def _get_basket_neighbours(
+        self,
+        basket_ids: list[str],
+        n_neighbours: int = DEFAULT_N_NEIGHBOURS,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Find users who bought the most items from the current basket.
+        Returns (neighbour_row_indices, neighbour_similarities) sorted desc.
+        Similarity = fraction of basket items purchased by that user.
+        """
+        if not basket_ids or self._user_item_matrix.shape[1] == 0:
+            return np.array([], dtype=int), np.array([], dtype=float)
+
+        basket_col_indices = [
+            self._pid_to_hist_col[pid]
+            for pid in basket_ids
+            if pid in self._pid_to_hist_col
+        ]
+        if not basket_col_indices:
+            return np.array([], dtype=int), np.array([], dtype=float)
+
+        counts = np.asarray(
+            self._user_item_matrix[:, basket_col_indices].sum(axis=1)
+        ).flatten()
+        similarities = counts / len(basket_ids)
+
+        top_idx = np.argsort(similarities)[::-1][:n_neighbours]
+        top_idx = top_idx[similarities[top_idx] > 0]
+        return top_idx, similarities[top_idx]
 
     def _recommend_with_history(
         self,
@@ -689,12 +595,16 @@ class CollaborativeFilteringRecommender:
         history: list[str],
         k: int,
         n_neighbours: int,
+        excluded: set[int] | None = None,
+        basket_pids: list[str] | None = None,
+        basket_cf_scores: np.ndarray | None = None,
     ) -> list[dict]:
         """Score catalogue using weighted neighbour votes from users with similar history."""
         target_vector = self._history_to_vector(history)
 
         if target_vector.sum() == 0 or self._user_item_matrix.shape[1] == 0:
-            return self._recommend_cold_start(user_row, k)
+            logger.warning("History provided but no items matched the product matrix — returning empty.")
+            return []
 
         # User similarity: target vs all users in the matrix
         sim_scores = cosine_similarity(
@@ -712,22 +622,58 @@ class CollaborativeFilteringRecommender:
         top_neighbour_idx = top_neighbour_idx[:n_neighbours]
 
         if len(top_neighbour_idx) == 0:
-            return self._recommend_cold_start(user_row, k)
+            logger.warning("No similar neighbours found — returning empty.")
+            return []
 
         # Weighted vote: each neighbour's purchases weighted by their similarity
         neighbour_sims = sim_scores[top_neighbour_idx]
         neighbour_matrix = self._user_item_matrix[top_neighbour_idx]  # (neighbours, products)
         cf_scores = (neighbour_sims @ neighbour_matrix) / (neighbour_sims.sum() + 1e-9)
 
-        # Exclude already-bought products (cf_scores is in history-product space)
-        bought_idx = [i for i, v in enumerate(target_vector) if v > 0]
-        cf_scores[bought_idx] = -1.0
+        # Blend profile signal with basket-neighbour signal when available
+        basket_active = False
+        if basket_cf_scores is not None and len(basket_cf_scores) == len(cf_scores):
+            cf_scores = (
+                (1.0 - BASKET_NEIGHBOUR_WEIGHT) * cf_scores
+                + BASKET_NEIGHBOUR_WEIGHT * basket_cf_scores
+            )
+            basket_active = True
 
-        # _GOAL_WEIGHT is 0.0 and goal_scores are in catalogue space (different length)
-        # so skip the nutritional blend entirely for CF-mode recommendations
+        # Exclude basket items from results
+        if basket_pids:
+            for pid in basket_pids:
+                col_i = self._pid_to_hist_col.get(pid)
+                if col_i is not None:
+                    cf_scores[col_i] = -1.0
+
+        # Exclude constraint-violating products: map catalogue indices → PIDs → history indices
+        if excluded:
+            excluded_pids = {str(self._catalogue.iloc[i]["product_id"]) for i in excluded}
+            for hi_idx, title in enumerate(self._product_titles):
+                if self._hist_title_to_pid.get(title, "") in excluded_pids:
+                    cf_scores[hi_idx] = -1.0
+
         scores = cf_scores
 
-        top_idx = np.argsort(scores)[::-1][:k]
+        pool_cf = [int(i) for i in np.argsort(scores)[::-1] if scores[i] >= 0]
+        top_idx: list[int] = []
+        deprioritised_cf: list[tuple[int, float]] = []
+        covered_cf_families: set[str] = set()
+        for _ci in pool_cf:
+            if len(top_idx) >= k:
+                break
+            title = self._product_titles[_ci] if _ci < len(self._product_titles) else ""
+            fam = get_family(title)
+            if fam not in covered_cf_families:
+                top_idx.append(_ci)
+                covered_cf_families.add(fam)
+            else:
+                deprioritised_cf.append((_ci, float(scores[_ci]) * FAMILY_OVERLAP_PENALTY))
+        if len(top_idx) < k:
+            deprioritised_cf.sort(key=lambda x: -x[1])
+            for _ci, _ in deprioritised_cf[: k - len(top_idx)]:
+                top_idx.append(_ci)
+
         item_overlap: dict[int, list[str]] = {
             int(rec_idx): self._cf_overlap_for(
                 int(rec_idx), target_vector, neighbour_matrix, neighbour_sims
@@ -737,17 +683,23 @@ class CollaborativeFilteringRecommender:
         return self._indices_to_recs(
             top_idx, scores, section="Users Like You Also Bought",
             user_row=user_row, overlap_items=item_overlap,
+            basket_active=basket_active,
         )
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
 
-    def _load_history_map(self, history_path: str) -> dict[str, list[str]]:
-        """Load purchase history file → {user_id: [product_title, ...]}."""
-        if not history_path or not os.path.exists(history_path):
+    def _load_history_map(
+        self, history_path: str, history_df: "pd.DataFrame | None" = None
+    ) -> dict[str, list[str]]:
+        """Load purchase history → {user_id: [product_title, ...]}."""
+        if history_df is not None:
+            hist_df = history_df
+        elif history_path and os.path.exists(history_path):
+            hist_df = pd.read_excel(history_path)
+        else:
             return {}
-        hist_df = pd.read_excel(history_path)
         result: dict[str, list[str]] = {}
         for uid, group in hist_df.groupby("user_id"):
             result[str(uid)] = group["product_title"].dropna().str.strip().tolist()
@@ -831,16 +783,6 @@ class CollaborativeFilteringRecommender:
             weights["salt_per_100g"] = -0.30
 
         return weights
-
-    def _nutrition_goal_score(self, user_row: pd.Series | None) -> np.ndarray:
-        """Compute per-product nutritional goal scores from the user's profile weights."""
-        weights = self._resolve_goal_weights(user_row)
-        score = np.zeros(len(self._catalogue))
-        for col, w in weights.items():
-            if col in self._col_idx:
-                score += w * self._num_matrix[:, self._col_idx[col]]
-        lo, hi = score.min(), score.max()
-        return (score - lo) / (hi - lo + 1e-9)
 
     def _user_lang(self, user_row: "pd.Series | None") -> str:
         """Return 'fr' if the user's profile fields appear to be in French, else 'en'."""
@@ -936,6 +878,7 @@ class CollaborativeFilteringRecommender:
         section: str,
         user_row: "pd.Series | None" = None,
         overlap_items: "dict[int, list[str]] | None" = None,
+        basket_active: bool = False,
     ) -> list[dict]:
         """Convert catalogue row indices to recommendation dicts."""
         mode = "cold_start" if section == "Popular & Nutritious" else "with_history"
@@ -952,7 +895,12 @@ class CollaborativeFilteringRecommender:
                 prod_id = str(row["product_id"])
                 product_name = str(row.get("title", prod_id))
 
-            if user_row is not None:
+            if basket_active:
+                reason = (
+                    "Customers who bought similar items to your basket also frequently "
+                    "bought this — it complements what you already have selected."
+                )
+            elif user_row is not None:
                 per_item = (overlap_items or {}).get(int(idx), [])
                 reason = self._generate_reason_might_like(idx, mode, user_row, per_item)
             else:
@@ -1004,13 +952,12 @@ class CollaborativeFilteringRecommender:
 # ------------------------------------------------------------------
 
 if __name__ == "__main__":
-    import os
     logging.basicConfig(level=logging.INFO)
 
     _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     _CATALOGUE = os.path.join(_BASE, "data", "clean", "amanda_products_clean.xlsx")
     _USERS = os.path.join(_BASE, "data", "clean", "amanda_users_clean.xlsx")
-    _HISTORY = os.path.join(_BASE, "data", "raw", "purchase_history_generated.xlsx")
+    _HISTORY = os.path.join(_BASE, "data", "raw", "amanda_purchase_history_expanded.xlsx")
 
     rec = CollaborativeFilteringRecommender(_CATALOGUE, _USERS, _HISTORY)
 

@@ -1,19 +1,21 @@
 """
 Phase 2 — candidate scoring with adaptive weights.
 
-Combines three signals per candidate:
-  s_struct    cosine similarity between user and product 17-dim struct vectors → [0, 1]
-  s_text      cosine similarity from FAISS retriever (inner product, already in [-1, 1])
-  s_nutrition weighted alignment of product nutrients with user goal weights → [0, 1]
+Combines four signals per candidate:
+  s_struct      cosine similarity between user and product 17-dim struct vectors → [0, 1]
+                (w_struct is always 0.0 — kept for diagnostics only)
+  s_text        cosine from FAISS IndexFlatIP, rescaled (raw+1)/2 → [0, 1]; s_text_raw is the raw value
+  s_nutrition   weighted alignment of product nutrients with user goal weights → [0, 1]
+  s_environment blended environmental score (CO2, env_score_mpt, bio, local) → [0, 1]
 
-final_score = w_struct * s_struct + w_text * s_text + w_nutrition * s_nutrition
+final_score = w_text * s_text + w_nutrition * s_nutrition + w_environment * s_environment
 
 Usage
 -----
 from Phase2.scoring.scorer import Scorer
 
-scorer = Scorer(catalogue_df, "data/processed/goal_weights_cache.json")
-results = scorer.score(candidates, user_id, mode, user_sv, user_tv)
+scorer = Scorer(catalogue_df, "data/processed/goal_weights_cache_534.json")
+results = scorer.score(candidates, user_id, mode, user_sv, user_tv, user_row=user_row)
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ sys.path.insert(0, str(ROOT))
 
 from Phase1.encoders.item_encoder import product_struct_vec, STRUCT_AXES
 from baselines.goal_weights_cache import ALL_AXES, default_weights
+from baselines.nutritional_targets import is_nutrition_excluded, get_capped_nutrient_value, BETA_CAROTENE_CAP
 from Phase2.scoring.weights import get_adaptive_weights
 
 logger = logging.getLogger(__name__)
@@ -37,6 +40,8 @@ logger = logging.getLogger(__name__)
 # All axes that might appear in a user's goal weight dict (ALL_AXES plus any
 # axes dynamically added by compute_weights_for_user, e.g. energy_kcal_per_100g)
 _SCORE_AXES = list(dict.fromkeys(ALL_AXES + STRUCT_AXES))
+
+ACTIVE_GOAL_AXIS_THRESHOLD = 0.1  # min |goal_weight| for an axis to count toward s_nutrition
 
 
 def _safe_float(val: object) -> float:
@@ -56,8 +61,10 @@ def _cosine_sim(a: np.ndarray, b: np.ndarray) -> float:
 
 
 class Scorer:
+    """Combines struct/text/nutrition/environment signals into an adaptive-weighted candidate score."""
 
     def __init__(self, catalogue_df: pd.DataFrame, goal_weights_cache_path: str) -> None:
+        """Precompute per-axis normalisation ranges, struct vectors, and load the goal-weights cache."""
         self._catalogue = catalogue_df.copy().reset_index(drop=True)
         if "product_id" not in self._catalogue.columns:
             self._catalogue.insert(
@@ -79,9 +86,34 @@ class Scorer:
                 vals = pd.to_numeric(self._catalogue[axis], errors="coerce").dropna()
                 self._col_min[axis] = float(vals.min()) if len(vals) else 0.0
                 self._col_max[axis] = float(vals.max()) if len(vals) else 1.0
+                # Cap beta-carotene max so outlier carrot variants don't compress scores.
+                if axis == "beta_carotene_ug_per_100g":
+                    self._col_max[axis] = min(self._col_max[axis], BETA_CAROTENE_CAP)
             else:
                 self._col_min[axis] = 0.0
                 self._col_max[axis] = 1.0
+
+        # Precompute min/max for environmental continuous axes (co2, env_score_mpt)
+        self._env_col_min: dict[str, float] = {}
+        self._env_col_max: dict[str, float] = {}
+        for axis in ("co2_kg_per_kg", "env_score_mpt"):
+            if axis in self._catalogue.columns:
+                vals = pd.to_numeric(self._catalogue[axis], errors="coerce").dropna()
+                self._env_col_min[axis] = float(vals.min()) if len(vals) else 0.0
+                self._env_col_max[axis] = float(vals.max()) if len(vals) else 1.0
+            else:
+                self._env_col_min[axis] = 0.0
+                self._env_col_max[axis] = 1.0
+
+        # Weight per env axis = 1/n_present so s_environment is always in [0, 1]
+        _env_all_axes = ("co2_kg_per_kg", "env_score_mpt", "bio", "local")
+        self._env_present_axes: list[str] = [
+            ax for ax in _env_all_axes
+            if ax in self._catalogue.columns and self._catalogue[ax].notna().any()
+        ]
+        self._env_weight_per_axis: float = (
+            1.0 / len(self._env_present_axes) if self._env_present_axes else 0.0
+        )
 
         # Precompute NaN-imputed struct vectors for all products (column medians)
         raw = np.stack([product_struct_vec(row) for _, row in self._catalogue.iterrows()])
@@ -116,6 +148,9 @@ class Scorer:
         mode: str,
         user_struct_vec: np.ndarray,
         user_text_vec: np.ndarray,
+        user_row: "pd.Series | None" = None,
+        basket: "list | None" = None,
+        target_days: float = 3.0,
     ) -> list[dict]:
         """
         Score and re-rank retriever candidates using adaptive weights.
@@ -133,16 +168,20 @@ class Scorer:
         -------
         list[dict] sorted by score descending, each containing:
           product_id, product_name, score,
-          s_struct, s_text, s_nutrition,
-          w_struct, w_text, w_nutrition
+          s_struct, s_text, s_nutrition, s_environment,
+          w_struct, w_text, w_nutrition, w_environment
         """
-        weights     = get_adaptive_weights(user_id, self._cache, mode)
-        w_struct    = weights["w_struct"]
-        w_text      = weights["w_text"]
-        w_nutrition = weights["w_nutrition"]
+        weights       = get_adaptive_weights(
+            user_id, user_row, self._cache,
+            basket=basket, catalogue_df=self._catalogue, target_days=target_days,
+        )
+        w_struct      = weights["w_struct"]        # always 0.0; kept for diagnostics
+        w_text        = weights["w_text"]
+        w_nutrition   = weights["w_nutrition"]
+        w_environment = weights["w_environment"]
 
         goal_weights  = self._cache.get(user_id) or default_weights()
-        active_axes   = [(ax, gw) for ax, gw in goal_weights.items() if abs(gw) > 0.1]
+        active_axes   = [(ax, gw) for ax, gw in goal_weights.items() if abs(gw) > ACTIVE_GOAL_AXIS_THRESHOLD]
         max_nutrition = sum(abs(gw) for _, gw in active_axes) or 1.0
 
         u_sv = user_struct_vec.astype(np.float32)
@@ -162,15 +201,17 @@ class Scorer:
             cos      = _cosine_sim(u_sv, prod_sv)
             s_struct = (cos + 1.0) / 2.0
 
-            # ── s_text: inner product from retriever (cosine, L2-normalised) ──
-            s_text = float(cand.get("text_score", 0.0))
+            # ── s_text: cosine from IndexFlatIP, rescaled [-1, 1] → [0, 1] ──
+            s_text_raw = float(cand.get("text_score", 0.0))
+            s_text     = (s_text_raw + 1.0) / 2.0
 
             # ── s_nutrition: goal-weighted nutrient alignment ─────────────────
             nutrition_sum = 0.0
             for axis, gw in active_axes:
-                val = _safe_float(row.get(axis, np.nan))
-                if np.isnan(val):
+                raw_val = _safe_float(row.get(axis, np.nan))
+                if np.isnan(raw_val):
                     continue
+                val = get_capped_nutrient_value(row, axis)
                 col_min = self._col_min.get(axis, 0.0)
                 col_max = self._col_max.get(axis, 1.0)
                 span    = col_max - col_min
@@ -184,24 +225,54 @@ class Scorer:
                 else:
                     nutrition_sum += abs(gw) * (1.0 - norm_v)
             s_nutrition = nutrition_sum / max_nutrition
+            if is_nutrition_excluded(row):
+                s_nutrition = 0.0
 
-            final_score = w_struct * s_struct + w_text * s_text + w_nutrition * s_nutrition
+            # ── s_environment: blended env score ─────────────────────────────
+            # Weight per axis = 1/n_present so s_environment is always in [0, 1].
+            # co2 (lower=better, inverted), env_score_mpt (higher=better),
+            # bio / local (binary 0/1).  NaN or absent axis → skip.
+            env_sum = 0.0
+            w = self._env_weight_per_axis
+            for axis in ("co2_kg_per_kg", "env_score_mpt", "bio", "local"):
+                val = _safe_float(row.get(axis, np.nan))
+                if np.isnan(val):
+                    continue
+                if axis in ("bio", "local"):
+                    env_sum += w * max(0.0, min(1.0, val))
+                else:
+                    col_min = self._env_col_min.get(axis, 0.0)
+                    col_max = self._env_col_max.get(axis, 1.0)
+                    span    = col_max - col_min
+                    norm_v  = max(0.0, min(1.0, (val - col_min) / span if span > 0.0 else 0.5))
+                    env_sum += w * (1.0 - norm_v if axis == "co2_kg_per_kg" else norm_v)
+            s_environment = env_sum
+
+            final_score = (
+                w_struct      * s_struct
+                + w_text      * s_text
+                + w_nutrition * s_nutrition
+                + w_environment * s_environment
+            )
 
             scored.append({
-                "product_id":   pid,
-                "product_name": cand.get("product_name", ""),
-                "score":        round(final_score, 6),
-                "s_struct":     round(s_struct, 6),
-                "s_text":       round(s_text, 6),
-                "s_nutrition":  round(s_nutrition, 6),
-                "w_struct":     round(w_struct, 6),
-                "w_text":       round(w_text, 6),
-                "w_nutrition":  round(w_nutrition, 6),
+                "product_id":    pid,
+                "product_name":  cand.get("product_name", ""),
+                "score":         round(final_score, 6),
+                "s_struct":      round(s_struct, 6),
+                "s_text_raw":    round(s_text_raw, 6),
+                "s_text":        round(s_text, 6),
+                "s_nutrition":   round(s_nutrition, 6),
+                "s_environment": round(s_environment, 6),
+                "w_struct":      round(w_struct, 6),
+                "w_text":        round(w_text, 6),
+                "w_nutrition":   round(w_nutrition, 6),
+                "w_environment": round(w_environment, 6),
             })
 
         scored.sort(key=lambda x: x["score"], reverse=True)
         logger.debug(
-            "Scored %d candidates for %s (mode=%s, weights: struct=%.2f text=%.2f nutr=%.2f).",
-            len(scored), user_id, mode, w_struct, w_text, w_nutrition,
+            "Scored %d candidates for %s (text=%.2f nutr=%.2f env=%.2f struct=%.2f).",
+            len(scored), user_id, w_text, w_nutrition, w_environment, w_struct,
         )
         return scored

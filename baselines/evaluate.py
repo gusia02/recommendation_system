@@ -1,13 +1,24 @@
+
 """
 Evaluation framework for Amanda recommendation baselines.
 
 Runs each baseline in cold_start and with_history modes across a set of test users
-and computes two metrics per configuration:
+and computes these metrics per configuration:
 
-  nutrition_score  — average "healthiness" of recommended items, weighted by
-                     nutritional dimensions (↑ fiber, ↑ protein, ↓ sugar, ↓ salt).
-                     Uses catalogue-wide MinMax-normalised values → always in [0, 1].
-  time_ms          — wall-clock time per recommend() call in milliseconds
+  goal_align_score()        — weighted dot product between the user's LLM-derived
+                               goal weights and mean normalised nutritional values
+                               of recommended items. Always in [0, 1].
+  diversity_score()         — intra-list diversity: average pairwise cosine
+                               distance between recommended items' nutritional
+                               vectors. 1.0 = maximally varied, 0.0 = identical.
+  constraint_respect_score() — fraction of recommended items passing hard
+                               constraints (allergens, diet type, exclusions).
+  dislike_rate_score()      — fraction of recommended items matching the user's
+                               disliked foods (lower is better).
+  basket_coverage_metrics() — ANSES daily-target coverage days (fiber, vitamin C,
+                               weakest/strongest nutrient) treating the
+                               recommendation list as a virtual basket.
+  time_ms                   — wall-clock time per recommend() call in milliseconds
 
 Usage:
   python baselines/evaluate.py
@@ -32,6 +43,13 @@ from sklearn.preprocessing import MinMaxScaler
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from baselines.utils import _col_norm
+
+# Optional coverage module — imported defensively so evaluate.py still runs if it fails to load
+_compute_basket_coverage = None
+try:
+    from baselines.nutritional_targets import compute_basket_coverage as _compute_basket_coverage
+except Exception:
+    pass
 
 # Optional ConstraintFilter — imported lazily to avoid hard dependency
 _ConstraintFilter = None
@@ -141,60 +159,6 @@ Examples: athlete building muscle → high protein weight; diabetic → strong n
 
 
 # ------------------------------------------------------------------
-# Goal-adherence constraint tables
-# ------------------------------------------------------------------
-
-# Maps main_goal values (from users.xlsx) to nutritional constraints.
-# Each constraint is (column, direction, threshold_g_per_100g).
-_GOAL_CONSTRAINTS: dict[str, list[tuple[str, str, float]]] = {
-    "manger_plus_equilibre":   [("fiber_per_100g", "gte", 2.0)],
-    "perdre_du_poids":         [("fiber_per_100g", "gte", 2.0), ("sugars_per_100g", "lte", 8.0)],
-    "reduire_sucre":           [("sugars_per_100g", "lte", 8.0)],
-    "sport_performance":       [("proteins_per_100g", "gte", 1.0)],
-    "prise_muscle":            [("proteins_per_100g", "gte", 1.0)],
-    "grossesse_equilibre":     [("proteins_per_100g", "gte", 1.0), ("fiber_per_100g", "gte", 2.0)],
-    "manger_vegetal":          [("fiber_per_100g", "gte", 2.0), ("proteins_per_100g", "gte", 1.0)],
-    "menus_famille_sains":     [("fiber_per_100g", "gte", 2.0), ("sugars_per_100g", "lte", 8.0)],
-    "alimentation_enfant":     [("fiber_per_100g", "gte", 2.0), ("sugars_per_100g", "lte", 8.0)],
-    "cholesterol_prudence":    [("fiber_per_100g", "gte", 2.0), ("salt_per_100g",   "lte", 0.1)],
-    "diabete_type2_prudence":  [("sugars_per_100g", "lte", 8.0), ("fiber_per_100g", "gte", 2.0)],
-    "manger_moins_sale":       [("salt_per_100g", "lte", 0.1)],
-    "repas_rapides_sains":     [("fiber_per_100g", "gte", 2.0)],
-    "menus_famille_halal":     [("fiber_per_100g", "gte", 2.0)],
-    "manger_halal_equilibre":  [("fiber_per_100g", "gte", 2.0)],
-    "casher_equilibre":        [("fiber_per_100g", "gte", 2.0)],
-    "bio_local":               [("fiber_per_100g", "gte", 2.0)],
-    "decouvrir_produits":      [("fiber_per_100g", "gte", 2.0)],
-    "gagner_du_temps":         [("fiber_per_100g", "gte", 2.0)],
-    "budget_serre":            [("fiber_per_100g", "gte", 2.0)],
-}
-
-# Activity levels that add a protein constraint
-_ACTIVE_ACTIVITY_LEVELS = {"sportif", "actif"}
-
-# Keywords found in medical_conditions → extra constraints
-_MEDICAL_KEYWORDS: list[tuple[str, tuple[str, str, float]]] = [
-    ("diabet",      ("sugars_per_100g", "lte", 8.0)),
-    ("diabet",      ("fiber_per_100g",  "gte", 2.0)),
-    ("cholesterol", ("fiber_per_100g",  "gte", 2.0)),
-    ("cholesterol", ("salt_per_100g",   "lte", 0.1)),
-    ("hypertension",("salt_per_100g",   "lte", 0.1)),
-    ("pression",    ("salt_per_100g",   "lte", 0.1)),
-]
-
-# Keywords found in secondary_goals → extra constraints
-_SECONDARY_KEYWORDS: list[tuple[str, tuple[str, str, float]]] = [
-    ("sucre",   ("sugars_per_100g",  "lte", 8.0)),
-    ("muscle",  ("proteins_per_100g","gte", 1.0)),
-    ("sport",   ("proteins_per_100g","gte", 1.0)),
-    ("prot",    ("proteins_per_100g","gte", 1.0)),
-    ("fibre",   ("fiber_per_100g",   "gte", 2.0)),
-    ("fiber",   ("fiber_per_100g",   "gte", 2.0)),
-    ("sel",     ("salt_per_100g",    "lte", 0.1)),
-]
-
-
-# ------------------------------------------------------------------
 # Base evaluator
 # ------------------------------------------------------------------
 
@@ -216,7 +180,9 @@ class BaselineEvaluator(ABC):
         products: pd.DataFrame,
         users: pd.DataFrame,
         history_path: str = "",
+        history_df: "pd.DataFrame | None" = None,
     ) -> None:
+        """Build product/user lookups and feature matrices shared by all metric methods."""
         self._products = self._ensure_product_ids(products.copy())
         self._users = users.reset_index(drop=True)
 
@@ -231,7 +197,7 @@ class BaselineEvaluator(ABC):
         )
 
         # user_id string → list of purchased product titles
-        self._user_history: dict[str, list[str]] = self._load_user_history(history_path)
+        self._user_history: dict[str, list[str]] = self._load_user_history(history_path, history_df)
 
         # user_id string → personalized nutritional weights (filled lazily by LLM)
         self._goal_weight_cache: dict[str, dict] = {}
@@ -380,119 +346,51 @@ class BaselineEvaluator(ABC):
         n_disliked = sum(1 for pid in rec_pids if pid in disliked_pids)
         return float(n_disliked / len(rec_pids))
 
-    def goal_adherence_score(self, user_id: Any, recs: list[dict]) -> float:
+    def basket_coverage_metrics(self, user_id: Any, recs: list[dict]) -> dict[str, float]:
         """
-        How well recommendations satisfy the user's nutritional constraints.
+        Compute basket coverage metrics using ANSES daily targets.
 
-        Constraints come from:
-          1. main_goal  — mapped via _GOAL_CONSTRAINTS table
-          2. activity_level — sportif/actif adds a protein constraint
-          3. medical_conditions — keyword scan adds relevant hard constraints
-          4. secondary_goals   — keyword scan adds supplementary constraints
-
-        Scoring is soft (continuous), not binary:
-          gte constraint: score = min(value / threshold, 1.0)
-          lte constraint: score = min(threshold / value, 1.0)   (eps-guarded)
-        Average over all active constraints, then average over recommended products.
+        Treats the recommendation list as a virtual basket (one default serving per item).
+        Returns {days_fiber, days_vitamin_c, days_weakest, days_strongest}.
+        All values are NaN when nutritional_targets module is unavailable.
         """
-        prod_idx = self._rec_product_indices(recs)
-        if not prod_idx:
-            return float("nan")
+        _nan = float("nan")
+        if _compute_basket_coverage is None or not recs:
+            return {"days_fiber": _nan, "days_vitamin_c": _nan, "days_weakest": _nan, "days_strongest": _nan}
 
         u_idx = self._get_user_row_idx(user_id)
         if u_idx is None:
-            return float("nan")
+            return {"days_fiber": _nan, "days_vitamin_c": _nan, "days_weakest": _nan, "days_strongest": _nan}
 
         user_row = self._users.iloc[u_idx]
+        try:
+            cov = _compute_basket_coverage(recs, self._products, user_row)
+        except Exception:
+            return {"days_fiber": _nan, "days_vitamin_c": _nan, "days_weakest": _nan, "days_strongest": _nan}
 
-        # 1. main_goal
-        main_goal = str(user_row.get("main_goal", "")).strip().lower()
-        constraints: list[tuple[str, str, float]] = list(
-            _GOAL_CONSTRAINTS.get(main_goal, [("fiber_per_100g", "gte", 2.0)])
-        )
+        days = cov.get("days_covered", {})
+        if not days:
+            return {"days_fiber": _nan, "days_vitamin_c": _nan, "days_weakest": _nan, "days_strongest": _nan}
 
-        # 2. activity level
-        activity = str(user_row.get("activity_level", "")).strip().lower()
-        if activity in _ACTIVE_ACTIVITY_LEVELS:
-            c = ("proteins_per_100g", "gte", 1.0)
-            if c not in constraints:
-                constraints.append(c)
-
-        # 3. medical_conditions (keyword scan)
-        medical = str(user_row.get("medical_conditions", "") or "").lower()
-        if medical:
-            for kw, c in _MEDICAL_KEYWORDS:
-                if kw in medical and c not in constraints:
-                    constraints.append(c)
-
-        # 4. secondary_goals (keyword scan)
-        secondary = str(user_row.get("secondary_goals", "") or "").lower()
-        if secondary:
-            for kw, c in _SECONDARY_KEYWORDS:
-                if kw in secondary and c not in constraints:
-                    constraints.append(c)
-
-        # Soft scoring per constraint, averaged over recommended products
-        scores: list[float] = []
-        eps = 1e-9
-        for col, direction, threshold in constraints:
-            if col not in self._products.columns:
-                continue
-            vals = self._products.iloc[np.array(prod_idx)][col].fillna(0).values.astype(float)
-            if direction == "gte":
-                soft = np.minimum(vals / (threshold + eps), 1.0)
-            else:
-                soft = np.minimum(threshold / (vals + eps), 1.0)
-            scores.append(float(np.mean(soft)))
-
-        return float(np.mean(scores)) if scores else float("nan")
-
-    def nutrition_score(self, user_id: Any, recs: list[dict]) -> float:
-        """
-        Average nutritional quality of recommended items scored against absolute
-        EU-guideline reference values (independent of the catalogue distribution).
-
-        For positive-weight nutrients (fiber, protein): score = min(value/ref, 1.0)
-        For negative-weight nutrients (sugar, salt):    score = max(0, 1 - value/ref)
-
-        Weights are personalised per user via LLM (cached); falls back to defaults.
-        Final score is the weighted average across nutrients, always in [0, 1].
-        """
-        prod_idx = self._rec_product_indices(recs)
-        if not prod_idx:
-            return float("nan")
-
-        u_idx = self._get_user_row_idx(user_id)
-        weights = (
-            _llm_goal_weights(self._users.iloc[u_idx], self._goal_weight_cache)
-            if u_idx is not None else dict(_DEFAULT_NUTR_WEIGHTS)
-        )
-
-        total_w, total_score = 0.0, 0.0
-        for col, w in weights.items():
-            ref = _NUTR_REFS.get(col)
-            if ref is None or col not in self._products.columns:
-                continue
-            vals = self._products.iloc[np.array(prod_idx)][col].fillna(0).values.astype(float)
-            if w > 0:
-                norm = np.minimum(vals / ref, 1.0)
-            else:
-                norm = np.maximum(1.0 - vals / ref, 0.0)
-            total_score += abs(w) * float(np.mean(norm))
-            total_w += abs(w)
-
-        return float(total_score / total_w) if total_w > 0 else float("nan")
+        return {
+            "days_fiber":     days.get("fiber",     _nan),
+            "days_vitamin_c": days.get("vitamin_c", _nan),
+            "days_weakest":   min(v for v in days.values() if not (isinstance(v, float) and v != v)),
+            "days_strongest": max(v for v in days.values() if not (isinstance(v, float) and v != v)),
+        }
 
     # ------------------------------------------------------------------
     # Feature builders
     # ------------------------------------------------------------------
 
     def _ensure_product_ids(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Assign P-format product IDs if the catalogue doesn't already have one."""
         if "product_id" not in df.columns:
             df.insert(0, "product_id", [f"P{i + 1:04d}" for i in range(len(df))])
         return df.reset_index(drop=True)
 
     def _build_product_num(self):
+        """Build the min-max scaled nutritional feature matrix used by diversity/goal-align scoring."""
         active = [c for c in _NUM_COLS if c in self._products.columns]
         if not active:
             dummy = np.zeros((len(self._products), 1))
@@ -539,11 +437,16 @@ class BaselineEvaluator(ABC):
                     pass
         return indices
 
-    def _load_user_history(self, history_path: str) -> dict[str, list[str]]:
-        """Load purchase history file → {user_id: [product_title, ...]}."""
-        if not history_path or not os.path.exists(history_path):
+    def _load_user_history(
+        self, history_path: str, history_df: "pd.DataFrame | None" = None
+    ) -> dict[str, list[str]]:
+        """Load purchase history → {user_id: [product_title, ...]}."""
+        if history_df is not None:
+            hist_df = history_df
+        elif history_path and os.path.exists(history_path):
+            hist_df = pd.read_excel(history_path)
+        else:
             return {}
-        hist_df = pd.read_excel(history_path)
         result: dict[str, list[str]] = {}
         for uid, group in hist_df.groupby("user_id"):
             result[str(uid)] = group["product_title"].dropna().str.strip().tolist()
@@ -590,18 +493,21 @@ class LLMEvaluator(BaselineEvaluator):
         catalogue_path: str = "",
         users_path: str = "",
         history_path: str = "",
+        history_df: "pd.DataFrame | None" = None,
     ) -> None:
-        super().__init__(products, users, history_path)
+        """Initialise the LLM recommender if OPENAI_API_KEY is set; otherwise self._rec stays None."""
+        super().__init__(products, users, history_path, history_df=history_df)
         self._rec = None
         if os.environ.get("OPENAI_API_KEY") and catalogue_path and users_path:
             from baselines.LLM_only import LLMRecommender
             self._rec = LLMRecommender(catalogue_path, users_path)
 
-    def recommend(self, user_id: Any, with_history: bool, k: int = 5) -> list[dict]:
+    def recommend(self, user_id: Any, with_history: bool, k: int = 5, basket: "list[str] | None" = None) -> list[dict]:
+        """Return up to k LLM-based recommendations for user_id; raises if OPENAI_API_KEY was not set at init."""
         if self._rec is None:
             raise NotImplementedError("LLMEvaluator: OPENAI_API_KEY not set or paths not provided")
         history = self._parse_user_history(user_id) if with_history else None
-        return self._rec.recommend(user_id, mode="home", k=k, history=history)
+        return self._rec.recommend(user_id, k=k, history=history, basket=basket)
 
 
 class ContentBasedEvaluator(BaselineEvaluator):
@@ -616,20 +522,29 @@ class ContentBasedEvaluator(BaselineEvaluator):
         catalogue_path: str = "",
         users_path: str = "",
         history_path: str = "",
+        tfidf_cache_path: str = "",
+        recompute: bool = False,
+        history_df: "pd.DataFrame | None" = None,
     ) -> None:
-        super().__init__(products, users, history_path)
+        """Initialise the underlying ContentBasedRecommender."""
+        super().__init__(products, users, history_path, history_df=history_df)
         from baselines.content_based import ContentBasedRecommender
-        self._rec = ContentBasedRecommender(catalogue_path, users_path)
+        self._rec = ContentBasedRecommender(
+            catalogue_path, users_path,
+            tfidf_cache_path=tfidf_cache_path, recompute=recompute,
+        )
 
-    def recommend(self, user_id: Any, with_history: bool, k: int = 5) -> list[dict]:
+    def recommend(self, user_id: Any, with_history: bool, k: int = 5, basket: "list[str] | None" = None) -> list[dict]:
+        """Return up to k content-based recommendations for user_id."""
         history = self._parse_user_history(user_id) if with_history else None
-        return self._rec.recommend(user_id, k=k, history=history)
+        return self._rec.recommend(user_id, k=k, history=history, basket=basket)
 
 
 class CollabFilteringEvaluator(BaselineEvaluator):
-    """Collaborative filtering evaluator."""
+    """Collaborative filtering evaluator. Requires purchase history; cold_start is not supported."""
 
     name = "Collab-Filtering"
+    supports_cold_start = False
 
     def __init__(
         self,
@@ -638,14 +553,23 @@ class CollabFilteringEvaluator(BaselineEvaluator):
         catalogue_path: str = "",
         users_path: str = "",
         history_path: str = "",
+        cf_cache_path: str = "",
+        recompute: bool = False,
+        history_df: "pd.DataFrame | None" = None,
     ) -> None:
-        super().__init__(products, users, history_path)
+        """Initialise the underlying CollaborativeFilteringRecommender."""
+        super().__init__(products, users, history_path, history_df=history_df)
         from baselines.collaborative_filtering import CollaborativeFilteringRecommender
-        self._rec = CollaborativeFilteringRecommender(catalogue_path, users_path, history_path)
+        self._rec = CollaborativeFilteringRecommender(
+            catalogue_path, users_path, history_path,
+            cf_cache_path=cf_cache_path, recompute=recompute,
+            history_df=history_df,
+        )
 
-    def recommend(self, user_id: Any, with_history: bool, k: int = 5) -> list[dict]:
+    def recommend(self, user_id: Any, with_history: bool, k: int = 5, basket: "list[str] | None" = None) -> list[dict]:
+        """Return up to k collaborative-filtering recommendations for user_id."""
         history = self._parse_user_history(user_id) if with_history else None
-        return self._rec.recommend(user_id, k=k, history=history)
+        return self._rec.recommend(user_id, k=k, history=history, basket=basket)
 
 
 class Phase2PipelineEvaluator(BaselineEvaluator):
@@ -660,25 +584,42 @@ class Phase2PipelineEvaluator(BaselineEvaluator):
         catalogue_path: str = "",
         users_path: str = "",
         history_path: str = "",
+        history_df: "pd.DataFrame | None" = None,
     ) -> None:
-        super().__init__(products, users, history_path)
+        """Initialise the underlying Phase2 RecommendationPipeline."""
+        super().__init__(products, users, history_path, history_df=history_df)
         from Phase2.pipeline import RecommendationPipeline
         self._pipeline = RecommendationPipeline(catalogue_path, users_path)
 
-    def recommend(self, user_id: Any, with_history: bool, k: int = 5) -> list[dict]:
-        # Resolve integer row index to user_id string expected by the pipeline
+    def _resolve_uid_str(self, user_id: Any) -> str | None:
         u_idx = self._get_user_row_idx(user_id)
         if u_idx is None:
-            return []
+            return None
         user_row = self._users.iloc[u_idx]
-        uid_str = None
         for col in ("user_id", "id", "ID", "User_id", "userId"):
             if col in user_row.index and pd.notna(user_row.get(col)):
-                uid_str = str(user_row[col])
-                break
+                return str(user_row[col])
+        return None
+
+    def recommend(self, user_id: Any, with_history: bool, k: int = 5, basket: "list[str] | None" = None) -> list[dict]:
+        """Return up to k Phase2-pipeline recommendations for user_id."""
+        uid_str = self._resolve_uid_str(user_id)
         if not uid_str:
             return []
-        return self._pipeline.recommend(uid_str, mode="what_you_might_like", k=k)
+        history = self._parse_user_history(user_id) if with_history else None
+        basket_pids: list[str] = []
+        if basket and "title" in self._products.columns and "product_id" in self._products.columns:
+            for title in basket:
+                match = self._products[
+                    self._products["title"].str.lower().str.strip() == title.lower().strip()
+                ]
+                if not match.empty:
+                    basket_pids.append(str(match.iloc[0]["product_id"]))
+        return self._pipeline.recommend(
+            uid_str, k=k,
+            history=history,
+            basket=basket_pids or None,
+        )
 
 
 # ------------------------------------------------------------------
@@ -723,70 +664,122 @@ def run_evaluation(
     rows: list[dict] = []
     all_per_user: list[dict] = []  # [{config, users: [per-user dicts]}]
 
+    # Fixed test basket: first 3 catalogue products by index (titles used for CB/LLM)
+    _test_basket: list[str] = []
+    if evaluators and "title" in evaluators[0]._products.columns:
+        _test_basket = evaluators[0]._products["title"].iloc[:3].tolist()
+
+    # Basket variants: no basket (None) and fixed test basket
+    _basket_variants: list = [None, _test_basket] if _test_basket else [None]
+
     for ev in evaluators:
         for with_history in (False, True):
-            mode_label = "with_history" if with_history else "cold_start"
-            config = f"{ev.name} ({mode_label})"
-            print(f"\n{'-' * 64}")
-            print(f"  Evaluating: {config}")
-            print(f"{'-' * 64}")
+            if not with_history and not getattr(ev, 'supports_cold_start', True):
+                continue
+            for test_basket in _basket_variants:
+                basket_label = "with_basket" if test_basket else "no_basket"
+                mode_label   = "with_history" if with_history else "cold_start"
+                config       = f"{ev.name} ({mode_label} | {basket_label})"
+                print(f"\n{'-' * 64}")
+                print(f"  Evaluating: {config}")
+                print(f"{'-' * 64}")
 
-            times_ms: list[float] = []
-            ga_scores: list[float] = []
-            div_scores: list[float] = []
-            cr_scores: list[float] = []
-            dr_scores: list[float] = []
-            per_user_rows: list[dict] = []
+                times_ms:      list[float] = []
+                ga_scores:     list[float] = []
+                div_scores:    list[float] = []
+                cr_scores:     list[float] = []
+                dr_scores:     list[float] = []
+                cov_fiber:     list[float] = []
+                cov_vitc:      list[float] = []
+                cov_weakest:   list[float] = []
+                cov_strongest: list[float] = []
+                taste_ws:      list[float] = []
+                nutri_ws:      list[float] = []
+                env_ws:        list[float] = []
+                per_user_rows: list[dict]  = []
 
-            for uid in test_users:
-                try:
-                    t0 = time.perf_counter()
-                    recs = ev.recommend(uid, with_history=with_history, k=k)
-                    t1 = time.perf_counter()
-                except NotImplementedError:
-                    print(f"  [SKIP] {config} — OPENAI_API_KEY not set")
-                    break
-                except Exception as exc:
-                    print(f"  [WARN] user={uid!r} -> {type(exc).__name__}: {exc} - skipped")
-                    continue
+                for uid in test_users:
+                    try:
+                        t0 = time.perf_counter()
+                        recs = ev.recommend(uid, with_history=with_history, k=k, basket=test_basket)
+                        t1 = time.perf_counter()
+                    except NotImplementedError:
+                        print(f"  [SKIP] {config} — OPENAI_API_KEY not set")
+                        break
+                    except Exception as exc:
+                        print(f"  [WARN] user={uid!r} -> {type(exc).__name__}: {exc} - skipped")
+                        continue
 
-                elapsed_ms = (t1 - t0) * 1000
-                ga  = ev.goal_align_score(uid, recs)
-                div = ev.diversity_score(recs)
-                cr  = ev.constraint_respect_score(uid, recs)
-                dr  = ev.dislike_rate_score(uid, recs)
+                    elapsed_ms = (t1 - t0) * 1000
+                    ga  = ev.goal_align_score(uid, recs)
+                    div = ev.diversity_score(recs)
+                    cr  = ev.constraint_respect_score(uid, recs)
+                    dr  = ev.dislike_rate_score(uid, recs)
+                    cov = ev.basket_coverage_metrics(uid, recs)
 
-                times_ms.append(elapsed_ms)
-                ga_scores.append(ga)
-                div_scores.append(div)
-                cr_scores.append(cr)
-                dr_scores.append(dr)
-                per_user_rows.append({
-                    "user_id": uid,
-                    "ga": ga, "div": div, "cr": cr, "dr": dr,
-                    "time_ms": elapsed_ms,
-                })
+                    if recs:
+                        taste_ws.append(float(recs[0].get("taste_weight",     float("nan"))))
+                        nutri_ws.append(float(recs[0].get("nutrition_weight", float("nan"))))
+                        env_ws.append(  float(recs[0].get("env_weight",       float("nan"))))
 
-                def _f(v: float) -> str:
-                    return f"{v:.3f}" if not (isinstance(v, float) and np.isnan(v)) else "nan"
+                    times_ms.append(elapsed_ms)
+                    ga_scores.append(ga)
+                    div_scores.append(div)
+                    cr_scores.append(cr)
+                    dr_scores.append(dr)
+                    cov_fiber.append(cov["days_fiber"])
+                    cov_vitc.append(cov["days_vitamin_c"])
+                    cov_weakest.append(cov["days_weakest"])
+                    cov_strongest.append(cov["days_strongest"])
+                    per_user_rows.append({
+                        "user_id": uid,
+                        "ga": ga, "div": div, "cr": cr, "dr": dr,
+                        "time_ms": elapsed_ms,
+                        "days_fiber":     cov["days_fiber"],
+                        "days_vitamin_c": cov["days_vitamin_c"],
+                        "days_weakest":   cov["days_weakest"],
+                        "days_strongest": cov["days_strongest"],
+                    })
 
-                print(
-                    f"  user={str(uid):<6}  "
-                    f"time={elapsed_ms:6.1f}ms  "
-                    f"ga={_f(ga)}  div={_f(div)}  "
-                    f"cr={_f(cr)}  dr={_f(dr)}"
-                )
+                    def _f(v: float) -> str:
+                        return f"{v:.3f}" if not (isinstance(v, float) and np.isnan(v)) else "nan"
 
-            rows.append({
-                "configuration":    config,
-                "goal_align":       _safe_mean(ga_scores),
-                "diversity_score":  _safe_mean(div_scores),
-                "constraint_resp":  _safe_mean(cr_scores),
-                "dislike_rate":     _safe_mean(dr_scores),
-                "time_ms":          round(float(np.mean(times_ms)), 2) if times_ms else float("nan"),
-                "n_users":          len(times_ms),
-            })
-            all_per_user.append({"config": config, "users": per_user_rows})
+                    print(
+                        f"  user={str(uid):<6}  "
+                        f"time={elapsed_ms:6.1f}ms  "
+                        f"ga={_f(ga)}  div={_f(div)}  "
+                        f"cr={_f(cr)}  dr={_f(dr)}"
+                    )
+
+                row: dict = {
+                    "configuration":                config,
+                    "goal_align":                   _safe_mean(ga_scores),
+                    "diversity_score":              _safe_mean(div_scores),
+                    "constraint_resp":              _safe_mean(cr_scores),
+                    "dislike_rate":                 _safe_mean(dr_scores),
+                    "mean_days_fiber":              _safe_mean(cov_fiber),
+                    "mean_days_vitamin_c":          _safe_mean(cov_vitc),
+                    "mean_days_weakest_nutrient":   _safe_mean(cov_weakest),
+                    "mean_days_strongest_nutrient": _safe_mean(cov_strongest),
+                    "time_ms":  round(float(np.mean(times_ms)), 2) if times_ms else float("nan"),
+                    "n_users":  len(times_ms),
+                }
+                if isinstance(ev, CollabFilteringEvaluator):
+                    _rec = getattr(ev, "_rec", None)
+                    _n_hist = len(getattr(_rec, "_product_titles", []))
+                    _n_cat  = len(getattr(getattr(_rec, "_catalogue", None), "index", []))
+                    row["history_coverage"] = (
+                        round(_n_hist / _n_cat, 4) if _n_cat > 0 else float("nan")
+                    )
+                valid_ws = [v for v in taste_ws if not (isinstance(v, float) and np.isnan(v))]
+                if valid_ws:
+                    row.update({
+                        "taste_weight":     _safe_mean(taste_ws),
+                        "nutrition_weight": _safe_mean(nutri_ws),
+                        "env_weight":       _safe_mean(env_ws),
+                    })
+                rows.append(row)
+                all_per_user.append({"config": config, "users": per_user_rows})
 
     results = pd.DataFrame(rows)
     _print_summary(results, all_per_user)
@@ -847,6 +840,8 @@ def _print_summary(results: pd.DataFrame, all_per_user: list[dict]) -> None:
     print("  Diversity:  avg pairwise cosine distance within rec list  [0-1, higher = more varied]")
     print("  CnstrRsp:   fraction of recs passing hard constraints  [0-1, higher = better]")
     print("  DislikeR:   fraction of recs matching user dislikes  [0-1, lower = better]")
+    print("  DaysFiber/VitC: ANSES coverage days for fiber and vitamin C")
+    print("  DaysWeak/Strong: ANSES coverage for weakest/strongest nutrient in the basket")
     print(f"{'=' * width}")
 
     for entry in all_per_user:
@@ -891,7 +886,7 @@ if __name__ == "__main__":
     _BASE      = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     _CATALOGUE = os.path.join(_BASE, "data", "clean", "amanda_products_clean.xlsx")
     _USERS     = os.path.join(_BASE, "data", "clean", "amanda_users_clean.xlsx")
-    _HISTORY   = os.path.join(_BASE, "data", "raw", "purchase_history_generated.xlsx")
+    _HISTORY   = os.path.join(_BASE, "data", "raw", "amanda_purchase_history_expanded.xlsx")
 
     parser = argparse.ArgumentParser(description="Evaluate Amanda recommendation baselines.")
     parser.add_argument("--k",       type=int, default=5,

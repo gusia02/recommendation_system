@@ -3,12 +3,12 @@ Phase 2, Step 1 — build FAISS indices.
 
 Reads:
   data/clean/amanda_products_clean.xlsx
-  data/processed/enriched_products.json
+  data/processed/enriched_products_534.json
 
 Writes:
-  data/processed/faiss_struct.index
-  data/processed/faiss_text.index
-  data/processed/index_product_ids.json
+  data/processed/faiss_struct_534.index
+  data/processed/faiss_text_534.index
+  data/processed/index_product_ids_534.json
 
 Requires:
   conda install -c conda-forge faiss-cpu   (sentence-transformers already installed)
@@ -31,7 +31,7 @@ from Phase2.retrieval.index_builder import build_index
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
 CATALOGUE = ROOT / "data" / "clean"     / "amanda_products_clean.xlsx"
-ENRICHED  = ROOT / "data" / "processed" / "enriched_products.json"
+ENRICHED  = ROOT / "data" / "processed" / "enriched_products_534.json"
 OUT_DIR   = ROOT / "data" / "processed"
 
 
@@ -67,7 +67,7 @@ def main() -> None:
     print(f"  Time              : {elapsed:.1f}s")
     print(f"{'=' * 56}")
     print("  Output files:")
-    for name in ("faiss_struct.index", "faiss_text.index", "index_product_ids.json"):
+    for name in ("faiss_struct_534.index", "faiss_text_534.index", "index_product_ids_534.json"):
         p = OUT_DIR / name
         print(f"    {name:<32}  {_size_str(p)}")
     print(f"{'=' * 56}")

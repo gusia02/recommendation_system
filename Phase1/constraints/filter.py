@@ -44,6 +44,8 @@ TOKEN_TO_CATEGORY: dict[str, set[str]] = {
 _NONE_TOKENS = {"aucune", "aucun", "none", "null", "nan", ""}
 _SEP = re.compile(r"[,;]+")
 
+TITLE_DISPLAY_LEN = 50  # chars of product title shown in the audit report
+
 
 def _parse_set(raw: object) -> set[str]:
     """Parse a comma/semicolon cell into a set of clean tokens."""
@@ -161,12 +163,12 @@ class ConstraintFilter:
             if result["blocked_items"]:
                 print(f"\n  BLOCKED:")
                 for item in result["blocked_items"]:
-                    print(f"    ✗ {item['title'][:50]:<50}  [{item['block_reason']}]")
+                    print(f"    ✗ {item['title'][:TITLE_DISPLAY_LEN]:<{TITLE_DISPLAY_LEN}}  [{item['block_reason']}]")
 
             if result["disliked_items"]:
                 print(f"\n  DISLIKED (still in safe, score penalised):")
                 for item in result["disliked_items"]:
-                    print(f"    ~ {item['title'][:50]:<50}  [{item['dislike_reason']}]")
+                    print(f"    ~ {item['title'][:TITLE_DISPLAY_LEN]:<{TITLE_DISPLAY_LEN}}  [{item['dislike_reason']}]")
 
         return result
 
