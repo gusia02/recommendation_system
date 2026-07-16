@@ -15,6 +15,8 @@ import sys
 import time
 import warnings
 from pathlib import Path
+from dotenv import load_dotenv
+load_dotenv()
 
 # ── CLI flags ─────────────────────────────────────────────────────────────────
 # Parsed first so the logging level is known before any (possibly noisy) imports run.
